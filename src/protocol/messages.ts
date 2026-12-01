@@ -75,6 +75,8 @@ export type TranscriptEntry =
   | { t: string; kind: 'question_outcome'; action: QuestionAction; content: FormContent | null }
   // Files the agent showed the user with `codeflower-show`; the client records which chat they belong to.
   | { t: string; kind: 'show'; files: string[]; message?: string }
+  // Files the user uploaded when the agent asked for them (codeflower-upload): the chat shows them as the user's message.
+  | { t: string; kind: 'attached'; files: Attachment[]; message?: string }
   // What went from this chat to an orchestrator (orchestrators.js): its reply or question, or that the user withheld it.
   | SentEntry;
 
@@ -92,6 +94,53 @@ export interface SentEntry {
 }
 
 export type SentWhat = 'reply' | 'question' | 'code' | 'roots';
+
+/**
+ * A file or folder the user attached, in the sandbox's `attachments/` folder: on its message's
+ * `resource_link` block (ATTACHMENT_META), and in `attached` entries. `snippet`: a text file's first
+ * lines, read before it was sent; `files`: a folder's number of files.
+ */
+export interface Attachment {
+  path: string;
+  name: string;
+  size?: number;
+  mimeType?: string;
+  snippet?: string;
+  files?: number;
+}
+
+/** Marks a message's `resource_link` blocks that are the user's attachments: `{snippet?, files?}`. */
+export const ATTACHMENT_META = 'codeflower/attachment';
+/** The agent's request for files (codeflower-upload), on the bridge's permission request. */
+export const UPLOAD_REQUEST_META = 'codeflower/upload';
+/** The files the window uploaded for that request, on its answer. */
+export const UPLOADED_META = 'codeflower/uploaded';
+
+export interface UploadRequestMeta {
+  message: string;
+  urls: string[];
+  /** The agent asks for a folder. */
+  folder: boolean;
+}
+
+/**
+ * Where a file sent to the sandbox goes: a folder (`dir`), and its path below it (a dropped folder's
+ * structure); without `dir`, into the workspace's `attachments/` folder, numbered on a clash.
+ */
+export interface UploadTarget {
+  dir?: string;
+  relativePath: string;
+  /** On a clash: a numbered name, or over the existing file. */
+  conflict: 'number' | 'replace';
+}
+
+/** One call of a chat's upload, which its host passes to the sandbox's connection (`client/uploads.ts`). */
+export type UploadCall =
+  | { call: 'start'; target: UploadTarget; size: number }
+  | { call: 'chunk'; uploadId: string; offset: number; data: string }
+  | { call: 'finish'; uploadId: string; sha256: string }
+  | { call: 'cancel'; uploadId: string }
+  | { call: 'exists'; dir: string; paths: string[] };
 
 /** Marks the prompt block that tells the agent about the user's shell commands. */
 export const SHELL_CONTEXT_META = 'codeflower/shellContext';
@@ -249,6 +298,8 @@ export interface PendingPermission {
    * its tool call, which says what it asks for (the job's resources) and is shown under the command.
    */
   details?: string;
+  /** The agent asks for files (codeflower-upload): the chat shows its upload dialog. */
+  upload?: UploadRequestMeta;
 }
 
 export interface ChatState {
@@ -277,6 +328,8 @@ export interface ChatState {
   subagent?: SubagentSummary & { parentTitle?: string };
   /** The chat's sandbox opens shells for the user: the header's terminal button (`openShell`). */
   shells?: boolean;
+  /** The chat's sandbox takes files attached to messages (into `attachments/`); see `upload` messages. */
+  attach?: boolean;
   /**
    * The chat's browser (codeflower-browser), while it runs: the header's browser button
    * (`openBrowser`). `needsYou`: the agent handed it to the user; `yours`: this window controls it.
@@ -401,7 +454,9 @@ export type HostMessage =
   /** `together`: all of them go in the next turn, as one prompt, instead of one per turn. */
   | { type: 'queue'; items: QueuedPromptSummary[]; paused?: QueuePaused; together?: boolean }
   /** Text for the composer: a queued message to edit, or those a stop took off the queue. */
-  | { type: 'draft'; text: string }
+  | { type: 'draft'; text: string; attachments?: Attachment[] }
+  /** The answer to an `upload` call. */
+  | { type: 'uploadResult'; id: number; result?: unknown; error?: string }
   /** A file from the sandbox the chat asked for, e.g. a figure the agent looked at; null if unavailable. */
   | { type: 'fileData'; key: string; dataUrl: string | null }
   /** The chat's subagents, running and ended. */
@@ -416,9 +471,12 @@ export type WebviewMessage =
   /** The user scrolled to the top of the transcript, and there is more before it. */
   | { type: 'loadEarlier' }
   /** While the agent works it waits for the turn to end, unless sent `now`. */
-  | { type: 'prompt'; text: string; now?: boolean }
+  | { type: 'prompt'; text: string; now?: boolean; attachments?: Attachment[] }
   | { type: 'cancel' }
-  | { type: 'permissionResponse'; requestId: number; optionId: string | null }
+  /** `uploaded`: the files the user uploaded for the agent's request (`upload`). */
+  | { type: 'permissionResponse'; requestId: number; optionId: string | null; uploaded?: Attachment[] }
+  /** Part of an upload into the sandbox (attachments): answered with `uploadResult`. */
+  | ({ type: 'upload'; id: number } & UploadCall)
   | { type: 'setConfig'; configId: string; value: string | boolean }
   | { type: 'shell'; command: string }
   | { type: 'cancelShell'; runId: string }

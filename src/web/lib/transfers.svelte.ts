@@ -13,11 +13,21 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import type { DownloadChunk, DownloadStarted, FileTransfers, UploadTarget, UploadedFile } from '../../client/codeflower.ts';
+import { IN_FLIGHT, TransferCancelled, base64ToBytes, breathe, uploadFile, type PickedFile } from '../../client/uploads.ts';
 
-/** Chunks on the way at once: enough to hide the tunnel's round trips, few enough to keep the chat's messages moving. */
-export const IN_FLIGHT = 4;
-/** At most this many files in one drop or pick. */
-export const MAX_FILES = 1000;
+export {
+  IN_FLIGHT,
+  MAX_FILES,
+  TransferCancelled,
+  base64ToBytes,
+  bytesToBase64,
+  droppedEntries,
+  filesOfEntries,
+  filesOfInput,
+  uploadFile,
+  type PickedFile
+} from '../../client/uploads.ts';
+
 /** Without a save dialog, a download is gathered in memory first: at most this much. */
 export const MEMORY_DOWNLOAD_MAX = 512 * 1024 * 1024;
 
@@ -34,11 +44,6 @@ export interface TransferConnection {
   downloadCancel(downloadId: string): Promise<void>;
 }
 
-/** A file from the user's computer, with its path in what they dropped or picked (`run1/a.csv`). */
-export interface PickedFile {
-  file: Blob;
-  relativePath: string;
-}
 
 /** Where a download's bytes go. */
 export interface Sink {
@@ -47,69 +52,9 @@ export interface Sink {
   abort(): Promise<void>;
 }
 
-export class TransferCancelled extends Error {
-  constructor() {
-    super('Cancelled');
-  }
-}
 
-export function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (let start = 0; start < bytes.length; start += 0x8000) binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000));
-  return btoa(binary);
-}
 
-export function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-  return bytes;
-}
 
-/** Lets the page paint between chunks, so a long transfer does not freeze it on a phone. */
-const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-
-/**
- * Sends one file, keeping `IN_FLIGHT` chunks on the way; `progress` gets the
- * bytes the sandbox has taken. A cancelled or failed upload is dropped there.
- */
-export async function uploadFile(
-  connection: TransferConnection,
-  picked: PickedFile,
-  target: UploadTarget,
-  progress: (received: number) => void,
-  signal: AbortSignal
-): Promise<UploadedFile> {
-  const size = picked.file.size;
-  const { uploadId, chunkBytes } = await connection.uploadStart(target, size);
-  const hash = sha256.create();
-  const pending: Promise<void>[] = [];
-  let failure: unknown;
-  try {
-    for (let offset = 0; offset < size; offset += chunkBytes) {
-      if (signal.aborted) throw new TransferCancelled();
-      if (failure) throw failure;
-      const bytes = new Uint8Array(await picked.file.slice(offset, Math.min(offset + chunkBytes, size)).arrayBuffer());
-      hash.update(bytes);
-      pending.push(
-        connection.uploadChunk(uploadId, offset, bytesToBase64(bytes)).then(
-          ({ received }) => progress(received),
-          (error: unknown) => void (failure ??= error)
-        )
-      );
-      if (pending.length >= IN_FLIGHT) await pending.shift();
-      await breathe();
-    }
-    await Promise.all(pending);
-    if (failure) throw failure;
-    if (signal.aborted) throw new TransferCancelled();
-    return await connection.uploadFinish(uploadId, bytesToHex(hash.digest()));
-  } catch (error) {
-    await Promise.allSettled(pending);
-    void connection.uploadCancel(uploadId).catch(() => undefined);
-    throw error;
-  }
-}
 
 /**
  * Saves a file, or a folder as a zip, into `sink`, asking for `IN_FLIGHT`
@@ -219,65 +164,6 @@ export function chooseSink(name: string): Promise<Sink | undefined> {
   );
 }
 
-// ---- reading what the user dropped or picked ----
-
-interface Entry {
-  name: string;
-  isFile: boolean;
-  isDirectory: boolean;
-}
-interface FileEntry extends Entry {
-  file(success: (file: File) => void, failure: (error: unknown) => void): void;
-}
-interface DirectoryEntry extends Entry {
-  createReader(): { readEntries(success: (entries: Entry[]) => void, failure: (error: unknown) => void): void };
-}
-
-/**
- * The entries of a drop. Must be called in the drop event: the browser
- * empties its data once the event is over.
- */
-export function droppedEntries(data: DataTransfer): Entry[] {
-  const entries: Entry[] = [];
-  for (const item of data.items) {
-    const entry = item.kind === 'file' ? (item as DataTransferItem & { webkitGetAsEntry?(): Entry | null }).webkitGetAsEntry?.() : null;
-    if (entry) entries.push(entry);
-  }
-  return entries;
-}
-
-/** The files of dropped entries, walking dropped folders; hidden files are left out, as the sandbox would refuse them. */
-export async function filesOfEntries(entries: Entry[], max = MAX_FILES): Promise<PickedFile[]> {
-  const files: PickedFile[] = [];
-  const visit = async (entry: Entry, prefix: string): Promise<void> => {
-    if (entry.name.startsWith('.')) return;
-    const path = `${prefix}${entry.name}`;
-    if (entry.isFile) {
-      if (files.length >= max) throw new Error(`At most ${max} files can be sent at once`);
-      const file = await new Promise<File>((resolve, reject) => (entry as FileEntry).file(resolve, reject));
-      files.push({ file, relativePath: path });
-    } else if (entry.isDirectory) {
-      const reader = (entry as DirectoryEntry).createReader();
-      // Folders are read in batches until one comes back empty.
-      for (;;) {
-        const batch = await new Promise<Entry[]>((resolve, reject) => reader.readEntries(resolve, reject));
-        if (!batch.length) break;
-        for (const child of batch) await visit(child, `${path}/`);
-      }
-    }
-  };
-  for (const entry of entries) await visit(entry, '');
-  return files;
-}
-
-/** The files of a file input; a picked folder's files keep their path in it. */
-export function filesOfInput(list: FileList | File[], max = MAX_FILES): PickedFile[] {
-  const files = [...list]
-    .map((file) => ({ file, relativePath: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name }))
-    .filter(({ relativePath }) => !relativePath.split('/').some((segment) => segment.startsWith('.')));
-  if (files.length > max) throw new Error(`At most ${max} files can be sent at once`);
-  return files;
-}
 
 // ---- the transfers the file tree shows ----
 

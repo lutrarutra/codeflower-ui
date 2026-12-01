@@ -1,8 +1,11 @@
-import type { ActionPromptMeta, QueuedPromptSummary } from '../protocol/messages.ts';
+import type { ActionPromptMeta, Attachment, QueuedPromptSummary } from '../protocol/messages.ts';
+import { attachmentsTitle } from './uploads.ts';
 
 export interface QueuedPrompt extends QueuedPromptSummary {
   text: string;
   action?: ActionPromptMeta;
+  /** Files the message attaches, already in the sandbox. */
+  attachments?: Attachment[];
 }
 
 // Prompts that wait for the agent's turn to end: the user's own messages
@@ -32,9 +35,15 @@ export class PromptQueue {
     return this.push({ id: `queued-${this.nextId++}`, title, text, ...(action ? { action } : {}) });
   }
 
-  /** A message the user wrote. */
-  enqueueMessage(text: string): QueuedPrompt {
-    return this.push({ id: `queued-${this.nextId++}`, title: text, text, editable: true });
+  /** A message the user wrote, with the files it attaches. */
+  enqueueMessage(text: string, attachments?: Attachment[]): QueuedPrompt {
+    return this.push({
+      id: `queued-${this.nextId++}`,
+      title: attachmentsTitle(text, attachments),
+      text,
+      editable: true,
+      ...(attachments?.length ? { attachments } : {})
+    });
   }
 
   /** Puts a prompt taken off the queue back, before the others. */
@@ -52,11 +61,16 @@ export class PromptQueue {
     if (id === undefined && this.all && this.items.length > 1) {
       const items = this.items.splice(0);
       this.all = false;
+      const attachments = items.flatMap((item) => item.attachments ?? []);
       return {
         id: items[0].id,
         title: items.map((item) => item.title).join(' · '),
-        text: items.map((item) => item.text).join('\n\n'),
-        ...(items.every((item) => item.editable) ? { editable: true } : {})
+        text: items
+          .map((item) => item.text)
+          .filter(Boolean)
+          .join('\n\n'),
+        ...(items.every((item) => item.editable) ? { editable: true } : {}),
+        ...(attachments.length ? { attachments } : {})
       };
     }
     if (id === undefined) return this.items.shift();

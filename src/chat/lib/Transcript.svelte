@@ -12,6 +12,7 @@
   import { clock, day, duration, fullTime, sameDay } from './time.ts';
   import Skeleton from './Skeleton.svelte';
   import Thumbnail from './Thumbnail.svelte';
+  import AttachedFiles from './AttachedFiles.svelte';
   import { isImage } from './files.ts';
   import OfflineState from './OfflineState.svelte';
   import Tulip from './Tulip.svelte';
@@ -244,11 +245,16 @@
   {#if item.kind === 'user' || item.kind === 'action'}
     <div class="flex max-w-[85%] flex-col items-end gap-0.5 self-end max-[640px]:max-w-[92%]">
       {#if item.kind === 'user'}
-        <div
-          class="bubble-user wrap-anywhere max-w-full rounded-[18px] rounded-br-md bg-indigo px-3.5 py-2 whitespace-pre-wrap text-on-accent shadow-(--cf-elevation)"
-        >
-          {item.text}
-        </div>
+        {#if item.text || !item.files?.length}
+          <div
+            class="bubble-user wrap-anywhere max-w-full rounded-[18px] rounded-br-md bg-indigo px-3.5 py-2 whitespace-pre-wrap text-on-accent shadow-(--cf-elevation)"
+          >
+            {item.text}
+          </div>
+        {/if}
+        {#if item.files?.length}
+          <AttachedFiles files={item.files} id={item.id} />
+        {/if}
       {:else}
         <details
           class="bubble-user group wrap-anywhere max-w-full rounded-[18px] rounded-br-md bg-indigo px-3.5 py-2 text-on-accent shadow-(--cf-elevation)"
@@ -491,6 +497,17 @@
           </div>
         {/each}
       {/if}
+    </div>
+  {:else if item.kind === 'attached'}
+    <!-- Files the user uploaded when the agent asked for them (codeflower-upload): the user's, beside their messages. -->
+    <div class="flex max-w-[85%] flex-col items-end gap-1 self-end max-[640px]:max-w-[92%]">
+      <div class="flex items-center gap-1.5 text-[0.8em] text-muted">
+        <span class="codicon codicon-cloud-upload"></span>
+        <span>Uploaded for the agent{item.message ? ':' : ''}</span>
+        {#if item.message}<span class="min-w-0 truncate" title={item.message}>{item.message}</span>{/if}
+      </div>
+      <AttachedFiles files={item.files} id={item.id} />
+      {#if item.at !== null}{@render stamp(item.at)}{/if}
     </div>
   {:else if item.kind === 'show'}
     <!-- Files the agent opened for the user; they also open as tabs. -->

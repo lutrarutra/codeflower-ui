@@ -9,6 +9,7 @@
   import OfflineState from '../chat/lib/OfflineState.svelte';
   import { hostPath } from '../client/hostPaths.ts';
   import { WORKSPACE, type DirectoryEntry, type Mount } from '../client/workerConnection.ts';
+  import { ATTACHMENTS } from '../chat/lib/attachments.ts';
   import Transfers from './Transfers.svelte';
   import { copyText } from './lib/api.ts';
   import { app } from './lib/app.svelte.ts';
@@ -330,6 +331,9 @@
     {#if agent.connected}
       <ul class="m-0 list-none p-0">
         {@render folder(WORKSPACE, 'Workspace', 0, true, 'root-folder', 'where the agent works')}
+        {#if agent.connection?.attachments}
+          {@render folder(ATTACHMENTS, 'Attachments', 0, true, 'attach', 'files you sent the agent')}
+        {/if}
         {#each groups as group (group.label)}
           <li>
             <div class="flex items-center gap-1.5 px-1.5 pt-2 pb-0.5 font-sans text-[0.85em] font-semibold tracking-wide text-muted uppercase">

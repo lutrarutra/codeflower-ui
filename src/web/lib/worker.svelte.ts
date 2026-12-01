@@ -43,6 +43,7 @@ import {
   type WorkerStatus,
   type WrapUpNotice
 } from '../../client/workerConnection.ts';
+import { uploadCall } from '../../client/uploads.ts';
 import type { Machine } from './machines.svelte.ts';
 import { ChatSession, type ChatActions } from './chatSession.svelte.ts';
 
@@ -330,7 +331,7 @@ export class WebWorker {
       chat.post({ type: 'transcript', entries: [] });
     }
     chat.post({ type: 'config', options: connection.config(key) });
-    chat.setState({ live: true, steer: connection.canSteer(key), shells: connection.shellTerminals });
+    chat.setState({ live: true, steer: connection.canSteer(key), shells: connection.shellTerminals, attach: connection.attachments });
     this.noticeMcp(chat, connection.mcpNotice(key));
     void this.refresh();
     return key;
@@ -536,7 +537,8 @@ export class WebWorker {
         busy: activity.busy,
         background: activity.background,
         steer: connection.canSteer(chat.key),
-        shells: connection.shellTerminals
+        shells: connection.shellTerminals,
+        attach: connection.attachments
       });
       this.noticeMcp(chat, connection.mcpNotice(chat.key));
       this.noticeTerminal(chat);
@@ -740,9 +742,9 @@ export class WebWorker {
 
   private readonly actions: ChatActions = {
     transcriptPage: (chat, before) => this.require().transcriptPage(chat.key, before),
-    prompt: async (chat, text, action) => {
+    prompt: async (chat, text, action, attachments) => {
       try {
-        await this.require().prompt(chat.key, text, action);
+        await this.require().prompt(chat.key, text, action, attachments);
       } catch (error) {
         // The disconnect has its own notice; the turn goes on in the sandbox.
         if (!isConnectionClosed(error)) this.report(chat, error);
@@ -751,9 +753,9 @@ export class WebWorker {
       }
     },
     // A message the turn could not take is sent another way; no notice for it.
-    steer: async (chat, text) => {
+    steer: async (chat, text, attachments) => {
       try {
-        return await this.require().steer(chat.key, text);
+        return await this.require().steer(chat.key, text, attachments);
       } catch {
         return false;
       }
@@ -778,7 +780,8 @@ export class WebWorker {
       }
     },
     setAutoApprove: (chat, enabled) => this.connection?.setAutoApprove(chat.key, enabled),
-    answerPermission: (chat, requestId, optionId) => this.connection?.answerPermission(chat.key, requestId, optionId),
+    answerPermission: (chat, requestId, optionId, uploaded) => this.connection?.answerPermission(chat.key, requestId, optionId, uploaded),
+    upload: (_chat, call) => uploadCall(this.require(), call),
     answerQuestion: (chat, requestId, action, content) => this.connection?.answerQuestion(chat.key, requestId, action, content),
     fileData: async (_chat, path, thumbnail) => {
       try {

@@ -17,7 +17,7 @@ import type { AgentCommand } from '../protocol/commands.ts';
 import type { BatchJob, JobsSummary } from '../protocol/jobs.ts';
 import type { Watch, WatchesSummary } from '../protocol/watches.ts';
 import type { Orchestrator, OrchestratorAccess, OrchestratorsSummary } from '../protocol/orchestrators.ts';
-import type { SentEntry } from '../protocol/messages.ts';
+import type { Attachment, SentEntry, UploadTarget } from '../protocol/messages.ts';
 import type { Idea, IdeaPatch, RootsMap } from '../protocol/roots.ts';
 import type { BrowserFrame, BrowserInputEvent, BrowserNavigation, BrowserState } from '../protocol/browser.ts';
 import type { UsageTotals, WorkerUsage } from '../protocol/usage.ts';
@@ -377,13 +377,7 @@ export interface FileTransfers {
   download: { chunkBytes: number; folders: boolean };
 }
 
-/** Where a file sent to the sandbox goes: a folder, and its path below it (a dropped folder's structure). */
-export interface UploadTarget {
-  dir: string;
-  relativePath: string;
-  /** On a clash: a numbered name, or over the existing file. */
-  conflict: 'number' | 'replace';
-}
+export type { UploadTarget } from '../protocol/messages.ts';
 
 export interface UploadedFile {
   path: string;
@@ -391,6 +385,7 @@ export interface UploadedFile {
   size: number;
   sha256: string;
   replaced: boolean;
+  mimeType?: string;
 }
 
 export interface DownloadStarted {
@@ -444,6 +439,14 @@ export interface ShownNotice {
   message?: string;
 }
 
+/** Files the user uploaded for the agent's request in a chat open here (`_codeflower/attached`). */
+export interface AttachedNotice {
+  key: string;
+  sessionId: string;
+  files: Attachment[];
+  message?: string;
+}
+
 /**
  * A model an OpenAI-compatible endpoint serves, as `_codeflower/credentials/models` lists it: what the endpoint
  * says of it. `reasoning` is missing when the endpoint does not say; `false` turns the agent's effort picker off.
@@ -492,6 +495,8 @@ export interface CodeflowerHandlers {
   show(request: ShowRequest): void;
   /** Another window opened files the agent showed in a chat open here; the worker noted them in it. */
   shown?(notice: ShownNotice): void;
+  /** The user uploaded files the agent asked for in a chat open here; the worker noted them in it. */
+  attached?(notice: AttachedNotice): void;
   /** A chat open here sent its orchestrator a reply or question. */
   sent?(notice: SentNotice): void;
   /** The project's orchestrators changed: one started, its access, its exchange. */
@@ -590,6 +595,7 @@ export class CodeflowerExtensions {
     );
     rpc.on('_codeflower/show', (params) => handlers.show(params as ShowRequest));
     rpc.on('_codeflower/shown', (params) => handlers.shown?.(params as ShownNotice));
+    rpc.on('_codeflower/attached', (params) => handlers.attached?.(params as AttachedNotice));
     rpc.on('_codeflower/sent', (params) => handlers.sent?.(params as SentNotice));
     rpc.on('_codeflower/orchestrators/changed', (params) => {
       const { orchestrators } = params as { orchestrators?: Orchestrator[] };

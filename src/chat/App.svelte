@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     sessionStatus,
+    type Attachment,
     type ChatState,
     type HostMessage,
     type PendingPermission,
@@ -25,6 +26,10 @@
   import { provideChatHost, type ChatHost } from './lib/host.ts';
   import { provideSandboxFiles, SandboxFiles } from './lib/sandboxFiles.svelte.ts';
   import PermissionPrompt from './lib/PermissionPrompt.svelte';
+  import UploadRequest from './lib/UploadRequest.svelte';
+  import { ChatUploads, pastedName, pendingOf, uploadAttachments, type PendingAttachment } from './lib/attachments.ts';
+  import { droppedFiles, filesOfInput, type PickedFile } from '../client/uploads.ts';
+  import { formatSize } from './lib/files.ts';
   import { shownFiles, withKnownToolCall } from './lib/transcript.ts';
   import QuestionCard from './lib/QuestionCard.svelte';
   import SettingsBar from './lib/SettingsBar.svelte';
@@ -58,6 +63,8 @@
   const files = new SandboxFiles(host);
   provideSandboxFiles(files);
   const send = (message: Parameters<ChatHost['send']>[0]) => host.send(message);
+  // svelte-ignore state_referenced_locally
+  const uploads = new ChatUploads(host);
 
   let chat = $state<ChatState>({ title: '', subtitle: '', live: false, busy: false });
   const folded = $derived(fold ?? chat.foldSteps ?? false);
@@ -100,6 +107,16 @@
   // svelte-ignore state_referenced_locally
   let draft = $state(host.draft?.read() ?? '');
   $effect(() => host.draft?.write(draft));
+  // Files for the next message: those the user added (sent with it), and those
+  // already in the sandbox that came back with a queued message to edit.
+  let attaching = $state<PendingAttachment[]>([]);
+  let attached = $state<Attachment[]>([]);
+  let uploading = $state<{ sent: number; total: number } | null>(null);
+  let attachError = $state('');
+  let dropping = $state(false);
+  let fileInput: HTMLInputElement | undefined = $state();
+  let folderInput: HTMLInputElement | undefined = $state();
+  const hasFiles = $derived(attaching.length > 0 || attached.length > 0);
   let config = $state<SessionConfigOption[]>([]);
   let usage = $state<ChatUsage>({ session: null, account: null });
   let queued = $state<QueuedPromptSummary[]>([]);
@@ -166,12 +183,16 @@
         break;
       case 'draft':
         // Next to what the user is writing, never over it.
-        draft = draft.trim() ? `${draft.trimEnd()}\n\n${message.text}` : message.text;
+        if (message.text) draft = draft.trim() ? `${draft.trimEnd()}\n\n${message.text}` : message.text;
+        if (message.attachments?.length) attached = [...attached, ...message.attachments];
         queueMicrotask(fitInput);
         input?.focus();
         break;
       case 'fileData':
         files.received(message.key, message.dataUrl);
+        break;
+      case 'uploadResult':
+        uploads.received(message);
         break;
       case 'subagents':
         subagents = message.subagents;
@@ -239,10 +260,75 @@
     input?.focus();
   }
 
+  /** Files the user pasted, dropped or chose: listed in the message box, sent with the message. */
+  async function attach(files: PickedFile[]): Promise<void> {
+    attachError = '';
+    if (!files.length || !chat.attach) return;
+    attaching = [...attaching, ...(await pendingOf(files))];
+    input?.focus();
+  }
+
+  function pasted(event: ClipboardEvent): void {
+    const files = [...(event.clipboardData?.files ?? [])];
+    if (!files.length || !chat.attach || shellMode) return;
+    // Text copied with a picture of it (e.g. from an office app) pastes as text, the files besides.
+    if (!event.clipboardData?.types.includes('text/plain')) event.preventDefault();
+    void attach(files.map((file) => ({ file: new File([file], pastedName(file), { type: file.type }), relativePath: pastedName(file) })));
+  }
+
+  const carriesFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files');
+
+  async function dropped(event: DragEvent): Promise<void> {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    dropping = false;
+    if (!chat.attach || !chat.live) return;
+    const files = droppedFiles(event.dataTransfer!);
+    try {
+      await attach(await files);
+    } catch (error) {
+      attachError = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  function chosen(field: HTMLInputElement): void {
+    try {
+      void attach(filesOfInput(field.files ?? []));
+    } catch (error) {
+      attachError = error instanceof Error ? error.message : String(error);
+    }
+    field.value = '';
+  }
+
   /** While the agent works a message waits for its turn to end, unless sent `now`. */
-  function submit(now = false): void {
+  async function submit(now = false): Promise<void> {
     const text = draft.trim();
-    if (!text || !chat.live) return;
+    if ((!text && !hasFiles) || !chat.live || uploading) return;
+    if (hasFiles && !shellMode) {
+      // The files go first; the message links them once they are in the sandbox.
+      const adding = attaching;
+      attachError = '';
+      uploading = { sent: 0, total: adding.reduce((sum, item) => sum + item.size, 0) };
+      let sent: Attachment[];
+      try {
+        sent = await uploadAttachments(uploads, adding, (done, total) => (uploading = { sent: done, total }), new AbortController().signal);
+      } catch (error) {
+        attachError = `Could not send the files: ${error instanceof Error ? error.message : String(error)}`;
+        return;
+      } finally {
+        uploading = null;
+      }
+      const attachments = [...attached, ...sent];
+      attaching = attaching.filter((item) => !adding.includes(item));
+      attached = [];
+      notice = null;
+      const typed = draft.trim();
+      send({ type: 'prompt', text: typed, ...(chat.busy && now ? { now: true } : {}), attachments });
+      draft = '';
+      if (input) input.style.height = '';
+      return;
+    }
+    if (!text) return;
     if (shellMode) {
       const command = text.slice(1).trim();
       if (!command) return;
@@ -257,6 +343,8 @@
     draft = '';
     if (input) input.style.height = '';
   }
+
+  const attachLabel = (item: PendingAttachment) => (item.folder ? `${item.files.length} files · ${formatSize(item.size)}` : formatSize(item.size));
 
   let input: HTMLTextAreaElement | undefined = $state();
   // A kept draft opens at its full height, also in a tab shown later; its lines wrap anew as the width changes.
@@ -554,7 +642,11 @@
     {shareWith}
   />
 
-  {#if permission}
+  {#if permission?.upload}
+    {#key permission.requestId}
+      <UploadRequest request={{ ...permission, upload: permission.upload }} {uploads} />
+    {/key}
+  {:else if permission}
     <PermissionPrompt request={withKnownToolCall(permission, [...context, ...entries])} />
   {/if}
 
@@ -673,15 +765,63 @@
     </div>
   {:else}
   <form
-    class="composer card relative mx-4 mb-4 flex max-[640px]:mx-2 max-[640px]:mb-2 flex-col gap-1 px-3 pt-2 pb-2 {shellMode ? 'border-teal!' : 'focus-within:border-indigo'}"
+    class="composer card relative mx-4 mb-4 flex max-[640px]:mx-2 max-[640px]:mb-2 flex-col gap-1 px-3 pt-2 pb-2 {shellMode ? 'border-teal!' : 'focus-within:border-indigo'} {dropping ? 'border-indigo! bg-indigo/5' : ''}"
     onsubmit={(event) => {
       event.preventDefault();
-      submit();
+      void submit();
     }}
+    ondragover={(event) => {
+      if (!carriesFiles(event) || !chat.attach || !chat.live) return;
+      event.preventDefault();
+      dropping = true;
+    }}
+    ondragleave={(event) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) dropping = false;
+    }}
+    ondrop={dropped}
   >
     {#if commandMenuOpen}
       <CommandMenu matches={commandMatches} selected={commandIndex} choose={(command) => chooseCommand(command, true)} />
     {/if}
+    {#if dropping}
+      <div class="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-[inherit] text-[0.9em] font-semibold text-indigo">
+        <span><span class="codicon codicon-cloud-upload"></span> Drop to attach</span>
+      </div>
+    {/if}
+    {#if hasFiles}
+      <div class="flex flex-wrap gap-1.5 pt-0.5" aria-label="Attached files">
+        {#each attached as file (file.path)}
+          <span class="chip max-w-56 min-w-0" title="{file.path} (in the sandbox)">
+            <span class="codicon codicon-{file.files !== undefined ? 'folder' : 'file'} shrink-0"></span>
+            <span class="min-w-0 truncate font-mono">{file.name}</span>
+            <button type="button" class="grid shrink-0 place-items-center text-muted hover:text-ink" aria-label="Remove {file.name}" disabled={!!uploading} onclick={() => (attached = attached.filter((other) => other !== file))}>
+              <span class="codicon codicon-close text-[12px]!"></span>
+            </button>
+          </span>
+        {/each}
+        {#each attaching as item (item.id)}
+          <span class="chip max-w-64 min-w-0 gap-1.5! py-0.5!" title="{item.name} · {attachLabel(item)}">
+            {#if item.preview}
+              <img src={item.preview} alt="" class="size-7 shrink-0 rounded object-cover" />
+            {:else}
+              <span class="codicon codicon-{item.folder ? 'folder' : 'file'} shrink-0"></span>
+            {/if}
+            <span class="min-w-0 truncate font-mono">{item.name}</span>
+            <span class="shrink-0 text-[0.85em] text-muted">{attachLabel(item)}</span>
+            <button type="button" class="grid shrink-0 place-items-center text-muted hover:text-ink" aria-label="Remove {item.name}" disabled={!!uploading} onclick={() => (attaching = attaching.filter((other) => other !== item))}>
+              <span class="codicon codicon-close text-[12px]!"></span>
+            </button>
+          </span>
+        {/each}
+      </div>
+      {#if uploading}
+        <div class="flex items-center gap-2 text-[0.8em] text-muted" aria-live="polite">
+          <progress class="h-1.5 flex-1" max={uploading.total || 1} value={uploading.sent}></progress>
+          Sending {formatSize(uploading.sent)} of {formatSize(uploading.total)}
+        </div>
+      {/if}
+    {/if}
+    {#if attachError}<p class="m-0 text-[0.85em] text-red">{attachError}</p>{/if}
     <textarea
       bind:this={input}
       rows="2"
@@ -704,6 +844,7 @@
       disabled={!chat.live || orchestrator?.disconnected}
       bind:value={draft}
       oninput={fitInput}
+      onpaste={pasted}
       onkeydown={(event) => {
         if (commandMenuOpen) {
           const count = commandMatches.length;
@@ -725,7 +866,7 @@
         }
         if (event.key === 'Enter' && !event.shiftKey && !(touch && !event.ctrlKey && !event.metaKey)) {
           event.preventDefault();
-          submit(event.ctrlKey || event.metaKey);
+          void submit(event.ctrlKey || event.metaKey);
         } else if (event.key === 'Tab' && event.shiftKey && config.length) {
           event.preventDefault();
           settings?.cycleMode();
@@ -733,6 +874,20 @@
       }}
     ></textarea>
     <div class="flex items-center gap-2">
+      {#if chat.live && chat.attach && !shellMode}
+        <button
+          type="button"
+          class="grid size-7 shrink-0 place-items-center rounded-md text-muted hover:bg-soft-line hover:text-ink"
+          title="Attach files (or paste, or drop them here); Shift+click for a folder"
+          aria-label="Attach files"
+          disabled={!!uploading}
+          onclick={(event) => (event.shiftKey ? folderInput : fileInput)?.click()}
+        >
+          <span class="codicon codicon-attach"></span>
+        </button>
+        <input bind:this={fileInput} type="file" multiple hidden onchange={(event) => chosen(event.currentTarget)} />
+        <input bind:this={folderInput} type="file" webkitdirectory hidden onchange={(event) => chosen(event.currentTarget)} />
+      {/if}
       <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
         {#if chat.live && shellMode}
           <span class="chip border-teal! text-teal" title="Runs in the sandbox's workspace; the agent sees it with your next message">
@@ -769,8 +924,8 @@
         >
           <span class="codicon codicon-debug-stop"></span><span class="wide-only">Stop</span>
         </button>
-        {#if draft.trim()}
-          <button type="button" class="pill pill-small" title={sendNowHint} disabled={!chat.live} onclick={() => submit(true)}>
+        {#if draft.trim() || hasFiles}
+          <button type="button" class="pill pill-small" title={sendNowHint} disabled={!chat.live || !!uploading} onclick={() => void submit(true)}>
             {chat.steer ? 'Send now' : 'Interrupt & send'}
           </button>
         {/if}
@@ -784,7 +939,7 @@
           : chat.busy
             ? 'Enter: sent when the agent is done, one message per turn · Shift+Enter for a new line'
             : `Enter to send · Shift+Enter for a new line${config.length ? ' · Shift+Tab to change mode' : ''}`}
-        disabled={!chat.live || !draft.trim()}
+        disabled={!chat.live || !!uploading || (!draft.trim() && !(hasFiles && !shellMode))}
       >
         {#if shellMode}<span class="wide-only">Run</span> <span class="codicon codicon-play"></span>
         {:else if chat.busy}<span class="wide-only">Queue</span> <span class="codicon codicon-list-ordered"></span>

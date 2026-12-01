@@ -40,6 +40,7 @@ function actions(
     setAutoApprove,
     answerPermission: () => {},
     answerQuestion: () => {},
+    upload: async () => undefined,
     fileData: async () => null,
     transcriptPage: async () => ({ entries: [], start: 0, context: [] }),
     openFile: () => {},

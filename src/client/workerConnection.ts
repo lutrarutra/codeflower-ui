@@ -19,6 +19,7 @@ import {
   STEER_NOTE_META,
   type ActionPromptMeta,
   type AgentName,
+  type Attachment,
   type BackgroundTask,
   type ChatAction,
   type AgentPresentation,
@@ -60,6 +61,7 @@ import {
   type SessionRelease,
   type ShowRequest,
   type ShownNotice,
+  type AttachedNotice,
   type SentNotice,
   type TakeOverResult,
   type TranscriptPage,
@@ -73,6 +75,7 @@ import {
   type WorkerQueue
 } from './codeflower.ts';
 import { ConnectionClosed, RpcConnection, RpcError } from './rpc.ts';
+import { attachedText, attachmentBlocks, attachmentsTitle } from './uploads.ts';
 import { sessionKey } from './sessionKey.ts';
 import type { Transport } from './transport.ts';
 
@@ -205,7 +208,7 @@ export type OpenTransport = (agent?: AgentName) => Promise<Transport>;
 /** A chat's prompt queue on the worker (`WorkerConnection.workerQueue`). */
 export interface ChatWorkerQueue {
   /** Resolves with the queued prompt's id. `replace`: instead of the queue, after stopping the turn. */
-  add(text: string, options?: { title?: string; editable?: boolean; action?: ActionPromptMeta; replace?: boolean }): Promise<string>;
+  add(text: string, options?: { title?: string; editable?: boolean; action?: ActionPromptMeta; replace?: boolean; attachments?: Attachment[] }): Promise<string>;
   remove(id: string): Promise<void>;
   /** Takes prompts back to this window: the one with `id`, or with `editable` the user's own. */
   take(which: { id: string } | { editable: true }): Promise<TakenPrompt[]>;
@@ -267,7 +270,7 @@ export class WorkerConnection {
     this.handlers = handlers;
     this.client = client;
     // A chat's `!command` output goes to its agent's windows only.
-    const { shellOutput: _, shellStarted: __, shellEnded: ___, shown: ____, sent: _____, ...shared } = this.sharedHandlers();
+    const { shellOutput: _, shellStarted: __, shellEnded: ___, shown: ____, sent: _____, attached: ______, ...shared } = this.sharedHandlers();
     this.bridge = new CodeflowerExtensions(control, {
       ...shared,
       shellOutput: () => undefined,
@@ -363,6 +366,12 @@ export class WorkerConnection {
         const current = link?.();
         if (!current || typeof key !== 'string' || !Array.isArray(files) || !current.acp.isAttached(key)) return;
         handlers.entry(key, { t: now(), kind: 'show', files, ...(message ? { message } : {}) });
+      },
+      // Files the user uploaded for the agent's codeflower-upload, noted in the chat by the worker.
+      attached: ({ key, files, message }: AttachedNotice) => {
+        const current = link?.();
+        if (!current || typeof key !== 'string' || !Array.isArray(files) || !current.acp.isAttached(key)) return;
+        handlers.entry(key, { t: now(), kind: 'attached', files, ...(message ? { message } : {}) });
       },
       // What the chat sent its orchestrator, noted in its record by the worker.
       sent: ({ key, entry }: SentNotice) => {
@@ -689,19 +698,28 @@ export class WorkerConnection {
     if (agentOfKey(key) === 'dsh') this.links.get('dsh')?.acp.setAutoApprove(key, enabled);
   }
 
-  prompt(key: string, text: string, action?: ActionPromptMeta): Promise<StopReason> {
-    const { blocks, shown } = this.promptBlocks(key, text, action);
+  /** `attachments`: files the message attaches, already in the sandbox's attachments/ folder. */
+  prompt(key: string, text: string, action?: ActionPromptMeta, attachments?: Attachment[]): Promise<StopReason> {
+    const { blocks, shown } = this.promptBlocks(key, text, action, attachments);
     return this.linkOf(key).acp.prompt(key, blocks, shown);
   }
 
   /** What the agent gets for a message (`blocks`), and what the chat shows of it (`shown`). */
-  private promptBlocks(key: string, text: string, action?: ActionPromptMeta): { blocks: ContentBlock[]; shown: ContentBlock[] } {
-    const shown = [
+  private promptBlocks(
+    key: string,
+    text: string,
+    action?: ActionPromptMeta,
+    attachments?: Attachment[]
+  ): { blocks: ContentBlock[]; shown: ContentBlock[] } {
+    const files = attachments ?? [];
+    // Every message starts with text; the files follow as links, which every agent takes.
+    const shown: ContentBlock[] = [
       {
         type: 'text' as const,
-        text,
+        text: text || attachedText(files.length),
         ...(action ? { _meta: { [ACTION_PROMPT_META]: action } } : {})
-      }
+      },
+      ...attachmentBlocks(files)
     ];
     // Like Claude Code's `!` commands: the agent sees what the user ran with the next message.
     // A slash command must stay the first block for the agent to run it, so the
@@ -727,16 +745,16 @@ export class WorkerConnection {
     const bridge = link.bridge;
     return {
       add: (text, options = {}) => {
-        const { blocks } = this.promptBlocks(key, text, options.action);
+        const { blocks } = this.promptBlocks(key, text, options.action, options.attachments);
         // A message the agent may take while it works (ACP steering) says so, as `steer` does.
         const plain = options.editable && !text.trimStart().startsWith('/');
         return bridge.queueAdd(key, blocks, {
           text,
-          title: options.title ?? text,
+          title: options.title ?? attachmentsTitle(text, options.attachments),
           ...(options.editable ? { editable: true } : {}),
           ...(options.action ? { action: options.action } : {}),
           ...(options.replace ? { replace: true } : {}),
-          ...(plain ? { steer: this.steerBlocks(text) } : {})
+          ...(plain ? { steer: this.steerBlocks(text, options.attachments) } : {})
         });
       },
       remove: (id) => bridge.queueRemove(key, id),
@@ -766,14 +784,15 @@ export class WorkerConnection {
    * A note before it tells the agent to go on with its task, which the chat
    * does not show.
    */
-  steer(key: string, text: string): Promise<boolean> {
-    return this.linkOf(key).acp.steer(key, this.steerBlocks(text));
+  steer(key: string, text: string, attachments?: Attachment[]): Promise<boolean> {
+    return this.linkOf(key).acp.steer(key, this.steerBlocks(text, attachments));
   }
 
-  private steerBlocks(text: string): ContentBlock[] {
+  private steerBlocks(text: string, attachments: Attachment[] = []): ContentBlock[] {
     return [
       { type: 'text', text: STEER_NOTE, _meta: { [STEER_NOTE_META]: true } },
-      { type: 'text', text }
+      { type: 'text', text: text || attachedText(attachments.length) },
+      ...attachmentBlocks(attachments)
     ];
   }
 
@@ -781,8 +800,9 @@ export class WorkerConnection {
     this.links.get(agentOfKey(key))?.acp.cancel(key);
   }
 
-  answerPermission(key: string, requestId: number, optionId: string | null): void {
-    this.links.get(agentOfKey(key))?.acp.answerPermission(requestId, optionId);
+  /** `uploaded`: the files uploaded for the agent's request for them (codeflower-upload). */
+  answerPermission(key: string, requestId: number, optionId: string | null, uploaded?: Attachment[]): void {
+    this.links.get(agentOfKey(key))?.acp.answerPermission(requestId, optionId, uploaded);
   }
 
   answerQuestion(key: string, requestId: number, action: QuestionAction, content: FormContent | null): void {
@@ -883,6 +903,11 @@ export class WorkerConnection {
   /** Whether the worker opens shells. */
   get shellTerminals(): boolean {
     return !!this.workerStatus.capabilities?.shellTerminals;
+  }
+
+  /** The sandbox takes files attached to messages, into its attachments/ folder. */
+  get attachments(): boolean {
+    return !!this.workerStatus.files?.upload;
   }
 
   startShell(columns: number, rows: number): Promise<string> {

@@ -7,6 +7,7 @@ import {
   NOTICE_PROMPT_META,
   hiddenBlock,
   type ActionPromptMeta,
+  type Attachment,
   type FromMeta,
   formFields,
   type FormContent,
@@ -14,6 +15,7 @@ import {
   type SentWhat,
   type TranscriptEntry
 } from '../../protocol/messages.ts';
+import { attachedText, attachmentOf } from '../../client/uploads.ts';
 
 /** When a prompt's turn started and ended, in ms since the epoch; null when unknown or still running. */
 interface TurnTimes {
@@ -32,7 +34,8 @@ export interface TurnStamp {
 }
 
 export type ChatItem =
-  | ({ kind: 'user'; id: string; text: string } & TurnTimes)
+  /** `files`: what the message attaches, in the sandbox's attachments/ folder. */
+  | ({ kind: 'user'; id: string; text: string; files?: Attachment[] } & TurnTimes)
   | ({ kind: 'action'; id: string; title: string; text: string } & TurnTimes)
   /** A prompt of the bridge's own (e.g. a batch job ended): not the user's message, shown apart and folded. */
   | ({ kind: 'notice'; id: string; title: string; summary: string | null; text: string } & TurnTimes)
@@ -66,6 +69,8 @@ export type ChatItem =
   | { kind: 'shell'; id: string; runId: string; command: string; output: string; exitCode: number | null; timedOut: boolean }
   | { kind: 'question'; id: string; message: string; fields: FormField[]; answers: QuestionAnswer[] | null; skipped: boolean }
   | { kind: 'show'; id: string; files: string[]; message: string | null }
+  /** Files the user uploaded when the agent asked for them (codeflower-upload), shown as the user's. */
+  | { kind: 'attached'; id: string; files: Attachment[]; message: string | null; at: number | null }
   /** One of the chat's subagents, where it started; its summary comes from the worker. */
   | {
       kind: 'subagent';
@@ -290,8 +295,12 @@ export function buildItems(entries: TranscriptEntry[], start = 0): ChatItem[] {
         {
           // The agent also got what the client added, e.g. the user's earlier shell
           // commands, which the chat shows as their own cards.
-          const prompt = entry.prompt.filter((block) => !hiddenBlock(block));
-          const text = prompt.map(blockText).join('\n');
+          const shownBlocks = entry.prompt.filter((block) => !hiddenBlock(block));
+          // Files the user attached show under the message, not as its text.
+          const files = shownBlocks.flatMap((block) => attachmentOf(block) ?? []);
+          const prompt = files.length ? shownBlocks.filter((block) => !attachmentOf(block)) : shownBlocks;
+          const written = prompt.map(blockText).join('\n');
+          const text = files.length && written === attachedText(files.length) ? '' : written;
           const from = promptFrom(prompt);
           const action = from ? undefined : promptAction(prompt);
           const notice = from || action ? undefined : promptNotice(prompt);
@@ -302,7 +311,7 @@ export function buildItems(entries: TranscriptEntry[], start = 0): ChatItem[] {
               ? { kind: 'action', id, title: action.title, text, ...times }
               : notice
                 ? { kind: 'notice', id, title: notice.title, summary: notice.summary, text, ...times }
-                : { kind: 'user', id, text, ...times };
+                : { kind: 'user', id, text, ...(files.length ? { files } : {}), ...times };
           prompted.push(item);
           items.push(item);
         }
@@ -363,6 +372,9 @@ export function buildItems(entries: TranscriptEntry[], start = 0): ChatItem[] {
       }
       case 'show':
         items.push({ kind: 'show', id, files: entry.files, message: entry.message ?? null });
+        break;
+      case 'attached':
+        items.push({ kind: 'attached', id, files: entry.files, message: entry.message ?? null, at: time(entry.t) });
         break;
       case 'sent':
         items.push({ kind: 'sent', id, to: entry.to, what: entry.what, ...(entry.path ? { path: entry.path } : {}), text: entry.text ?? '', withheld: entry.withheld === true });
@@ -533,7 +545,7 @@ export interface Turn {
   work: ChatItem[];
 }
 
-const SHOWN = new Set<ChatItem['kind']>(['assistant', 'show', 'shell', 'stop', 'task', 'sent']);
+const SHOWN = new Set<ChatItem['kind']>(['assistant', 'show', 'attached', 'shell', 'stop', 'task', 'sent']);
 
 /** What starts a turn: the user's message, an action, a notice of the bridge's, another chat's message. */
 export type PromptKind = 'user' | 'action' | 'notice' | 'peer';

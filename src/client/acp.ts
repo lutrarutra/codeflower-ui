@@ -39,17 +39,21 @@ import type {
   SetSessionConfigOptionResponse,
   StopReason
 } from '@agentclientprotocol/sdk';
-import type {
-  BackgroundTask,
-  FormContent,
-  FormSchema,
-  PendingPermission,
-  PendingQuestion,
-  QuestionAction,
-  QueuedPromptSummary,
-  QueuePaused,
-  RequestingSubagent,
-  TranscriptEntry
+import {
+  UPLOAD_REQUEST_META,
+  UPLOADED_META,
+  type Attachment,
+  type BackgroundTask,
+  type FormContent,
+  type FormSchema,
+  type PendingPermission,
+  type PendingQuestion,
+  type QuestionAction,
+  type QueuedPromptSummary,
+  type QueuePaused,
+  type RequestingSubagent,
+  type TranscriptEntry,
+  type UploadRequestMeta
 } from '../protocol/messages.ts';
 import { isMethodNotFound, RpcError, type RpcConnection } from './rpc.ts';
 import type { FileTransfers } from './codeflower.ts';
@@ -437,14 +441,15 @@ export class AcpClient {
     }
   }
 
-  answerPermission(requestId: number, optionId: string | null): void {
+  /** `uploaded`: the files uploaded for the agent's request for them (codeflower-upload). */
+  answerPermission(requestId: number, optionId: string | null, uploaded?: Attachment[]): void {
     const pending = this.permissions.get(requestId);
     if (!pending) return;
     this.permissions.delete(requestId);
     const outcome = optionId ? ({ outcome: 'selected', optionId } as const) : ({ outcome: 'cancelled' } as const);
     this.handlers.entry(pending.sessionKey, { t: now(), kind: 'permission_outcome', outcome });
     this.handlers.permission(pending.sessionKey, this.pendingOf(this.permissions, pending.sessionKey));
-    pending.resolve({ outcome });
+    pending.resolve({ outcome, ...(uploaded?.length ? { _meta: { [UPLOADED_META]: uploaded } } : {}) });
   }
 
   setAutoApprove(key: string, enabled: boolean): void {
@@ -632,13 +637,16 @@ export class AcpClient {
       this.handlers.entry(key, { t: now(), kind: 'permission', toolCall: request.toolCall ?? null, options: request.options });
     }
     return new Promise<RequestPermissionResponse>((resolve) => {
-      const details = request._meta?.[BRIDGE_META] === true ? toolCallText(request.toolCall) : '';
+      const bridge = request._meta?.[BRIDGE_META] === true;
+      const details = bridge ? toolCallText(request.toolCall) : '';
+      const upload = bridge ? uploadRequestOf(request._meta?.[UPLOAD_REQUEST_META]) : undefined;
       const pending: PendingPermission = {
         requestId,
         toolCall: request.toolCall ?? null,
         options: request.options,
         ...(chat.subagent ? { subagent: chat.subagent } : {}),
-        ...(details ? { details } : {})
+        ...(details ? { details } : {}),
+        ...(upload ? { upload } : {})
       };
       this.permissions.set(requestId, { resolve, sessionKey: key, request: pending, ...requestKeyOf(request._meta) });
       if (this.autoApprovedSessions.has(key) && this.autoApprovePermission(requestId, pending)) return;
@@ -648,6 +656,8 @@ export class AcpClient {
   }
 
   private autoApprovePermission(requestId: number, request: PendingPermission): boolean {
+    // Files the agent asks for come from the user, never by themselves.
+    if (request.upload) return false;
     const allow = request.options.find((option) => option.kind === 'allow_once');
     if (!allow) return false;
     this.answerPermission(requestId, allow.optionId);
@@ -758,4 +768,16 @@ interface ElicitationRequest {
   requestedSchema?: FormSchema;
   toolCallId?: string;
   _meta?: Record<string, unknown>;
+}
+
+/** The agent's request for files, as the bridge sends it (codeflower-upload). */
+function uploadRequestOf(value: unknown): UploadRequestMeta | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const request = value as Partial<UploadRequestMeta>;
+  if (typeof request.message !== 'string') return undefined;
+  return {
+    message: request.message,
+    urls: Array.isArray(request.urls) ? request.urls.filter((url): url is string => typeof url === 'string' && /^https?:\/\//i.test(url)) : [],
+    folder: request.folder === true
+  };
 }

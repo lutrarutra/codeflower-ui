@@ -6,6 +6,7 @@ import type { ChatHost } from '../../chat/lib/host.ts';
 import {
   type ActionPromptMeta,
   sessionStatus,
+  type Attachment,
   type ChatState,
   type FormContent,
   type HostMessage,
@@ -16,6 +17,7 @@ import {
   type QuestionAction,
   type SessionStatus,
   type TranscriptEntry,
+  type UploadCall,
   type WebviewMessage
 } from '../../protocol/messages.ts';
 import { subagentActive, type SubagentSettings, type SubagentSettingsState, type SubagentSummary } from '../../protocol/subagents.ts';
@@ -27,9 +29,11 @@ import type { OrchestratorAccess } from '../../protocol/orchestrators.ts';
 
 /** What a chat asks of the sandbox it runs on. */
 export interface ChatActions {
-  prompt(chat: ChatSession, text: string, action?: ActionPromptMeta): Promise<void>;
+  prompt(chat: ChatSession, text: string, action?: ActionPromptMeta, attachments?: Attachment[]): Promise<void>;
   /** Into the turn the agent is working on; false when it did not take it. */
-  steer(chat: ChatSession, text: string): Promise<boolean>;
+  steer(chat: ChatSession, text: string, attachments?: Attachment[]): Promise<boolean>;
+  /** One call of an upload into the sandbox's attachments/ folder, for the chat's view. */
+  upload(chat: ChatSession, call: UploadCall): Promise<unknown>;
   /** The chat's prompt queue on the worker, when it has one and is connected. */
   workerQueue?(chat: ChatSession): ChatWorkerQueue | undefined;
   shell(chat: ChatSession, command: string): Promise<void>;
@@ -37,7 +41,7 @@ export interface ChatActions {
   cancel(chat: ChatSession): void;
   setConfig(chat: ChatSession, configId: string, value: string | boolean): Promise<void>;
   setAutoApprove(chat: ChatSession, enabled: boolean): void;
-  answerPermission(chat: ChatSession, requestId: number, optionId: string | null): void;
+  answerPermission(chat: ChatSession, requestId: number, optionId: string | null, uploaded?: Attachment[]): void;
   answerQuestion(chat: ChatSession, requestId: number, action: QuestionAction, content: FormContent | null): void;
   /** The file as a data URL; with `thumbnail`, a small version at most that many pixels high. */
   fileData(chat: ChatSession, path: string, thumbnail?: number): Promise<string | null>;
@@ -116,8 +120,8 @@ export class ChatSession {
   /** The prompts that wait for the turn to end: on the worker, or here (chatQueue.ts). */
   private readonly queue = new ChatQueue({
     state: () => this.state,
-    prompt: (text, action) => this.actions.prompt(this, text, action),
-    steer: (text) => this.actions.steer(this, text),
+    prompt: (text, action, attachments) => this.actions.prompt(this, text, action, attachments),
+    steer: (text, attachments) => this.actions.steer(this, text, attachments),
     cancel: () => this.actions.cancel(this),
     worker: () => this.actions.workerQueue?.(this),
     post: (message) => this.post(message),
@@ -313,7 +317,7 @@ export class ChatSession {
       case 'prompt':
         this.lastUsed = Date.now();
         this.notice = null;
-        this.queue.compose(message.text, message.now ?? false);
+        this.queue.compose(message.text, message.now ?? false, message.attachments);
         break;
       case 'shell':
         this.lastUsed = Date.now();
@@ -338,11 +342,20 @@ export class ChatSession {
         if (this.state.agent?.id === 'dsh') this.setState({ autoApprove: message.enabled });
         break;
       case 'permissionResponse':
-        this.actions.answerPermission(this, message.requestId, message.optionId);
+        this.actions.answerPermission(this, message.requestId, message.optionId, message.uploaded);
         break;
       case 'questionResponse':
         this.actions.answerQuestion(this, message.requestId, message.action, message.content);
         break;
+      case 'upload': {
+        const { type: _, id, ...call } = message;
+        try {
+          this.post({ type: 'uploadResult', id, result: await this.actions.upload(this, call) });
+        } catch (error) {
+          this.post({ type: 'uploadResult', id, error: error instanceof Error ? error.message : String(error) });
+        }
+        break;
+      }
       case 'fileData':
         this.post({
           type: 'fileData',

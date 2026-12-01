@@ -1,16 +1,18 @@
-import type { ActionPromptMeta, ChatAction, HostMessage } from '../protocol/messages.ts';
+import type { ContentBlock } from '@agentclientprotocol/sdk';
+import type { ActionPromptMeta, Attachment, ChatAction, HostMessage } from '../protocol/messages.ts';
 import type { WorkerQueue } from './codeflower.ts';
 import { PromptQueue } from './promptQueue.ts';
+import { attachmentOf } from './uploads.ts';
 import type { ChatWorkerQueue } from './workerConnection.ts';
 
 /** What a chat's host (the extension's panel, the app page's session) gives its queue. */
 export interface ChatQueueHost {
   /** The chat as it is now. */
   state(): { busy: boolean; live: boolean; steer?: boolean };
-  /** Sends a prompt; resolves when its turn ended. The host reports its errors. */
-  prompt(text: string, action?: ActionPromptMeta): Promise<void>;
+  /** Sends a prompt, with the files it attaches; resolves when its turn ended. The host reports its errors. */
+  prompt(text: string, action?: ActionPromptMeta, attachments?: Attachment[]): Promise<void>;
   /** Into the running turn (ACP steering); false when no turn took it. */
-  steer(text: string): Promise<boolean>;
+  steer(text: string, attachments?: Attachment[]): Promise<boolean>;
   cancel(): void;
   /** The chat's queue on the worker; undefined while disconnected, or from workers without one. */
   worker(): ChatWorkerQueue | undefined;
@@ -19,7 +21,7 @@ export interface ChatQueueHost {
   error(message: string): void;
 }
 
-type QueueOptions = { title?: string; editable?: boolean; action?: ActionPromptMeta; replace?: boolean };
+type QueueOptions = { title?: string; editable?: boolean; action?: ActionPromptMeta; replace?: boolean; attachments?: Attachment[] };
 
 /**
  * The prompts that wait for a chat's turn to end: the user's own messages (follow-ups), preview
@@ -84,9 +86,10 @@ export class ChatQueue {
   }
 
   /** A message from the composer: while the agent works it waits for the turn to end, unless sent `now`. */
-  compose(text: string, now: boolean): void {
-    if (!this.busy) void this.sendPrompt(text);
-    else void this.enqueue(text, { editable: true }, now);
+  compose(text: string, now: boolean, attachments?: Attachment[]): void {
+    const files = attachments?.length ? attachments : undefined;
+    if (!this.busy) void this.sendPrompt(text, undefined, files);
+    else void this.enqueue(text, { editable: true, ...(files ? { attachments: files } : {}) }, now);
   }
 
   /** A chat action: now, or after the turn; an interrupting one instead of the queue, after stopping the turn. */
@@ -119,7 +122,7 @@ export class ChatQueue {
       this.host.cancel();
       return;
     }
-    const item = options.editable ? this.local.enqueueMessage(text) : this.local.enqueue(text, options.title ?? text, options.action);
+    const item = options.editable ? this.local.enqueueMessage(text, options.attachments) : this.local.enqueue(text, options.title ?? text, options.action);
     if (now) await this.sendNow(item.id);
     else this.publish();
   }
@@ -128,10 +131,10 @@ export class ChatQueue {
     while (this.local.take());
   }
 
-  private async sendPrompt(text: string, action?: ActionPromptMeta): Promise<void> {
+  private async sendPrompt(text: string, action?: ActionPromptMeta, attachments?: Attachment[]): Promise<void> {
     this.sending = true;
     try {
-      await this.host.prompt(text, action);
+      await this.host.prompt(text, action, attachments);
     } finally {
       this.sending = false;
       this.flush();
@@ -143,7 +146,7 @@ export class ChatQueue {
     if (this.busy || !this.host.state().live || !this.local.length) return;
     const next = this.local.take();
     this.publish();
-    if (next) void this.sendPrompt(next.text, next.action);
+    if (next) void this.sendPrompt(next.text, next.action, next.attachments);
   }
 
   /**
@@ -161,7 +164,7 @@ export class ChatQueue {
     if (this.host.state().steer && item.editable && !item.text.trimStart().startsWith('/')) {
       this.publish();
       // A message the turn could not take is sent another way; no notice for it.
-      if (await this.host.steer(item.text).catch(() => false)) return;
+      if (await this.host.steer(item.text, item.attachments).catch(() => false)) return;
     }
     this.local.putFirst(item);
     this.publish();
@@ -184,7 +187,7 @@ export class ChatQueue {
       if (!worker) return;
       try {
         const [item] = await worker.take({ id });
-        if (item) this.host.post({ type: 'draft', text: item.text });
+        if (item) this.host.post(draftOf([{ text: item.text, attachments: takenAttachments(item.prompt) }]));
       } catch (error) {
         this.host.error(`Could not take the message back: ${messageOf(error)}`);
       }
@@ -193,7 +196,7 @@ export class ChatQueue {
     const item = this.local.take(id);
     if (!item) return;
     this.publish();
-    this.host.post({ type: 'draft', text: item.text });
+    this.host.post(draftOf([item]));
   }
 
   /**
@@ -207,8 +210,8 @@ export class ChatQueue {
     const local = this.local.takeMessages();
     if (local.length) this.publish();
     this.host.cancel();
-    const texts = [...(taking ? await taking : []).map((item) => item.text), ...local.map((item) => item.text)];
-    if (texts.length) this.host.post({ type: 'draft', text: texts.join('\n\n') });
+    const back = [...(taking ? await taking : []).map((item) => ({ text: item.text, attachments: takenAttachments(item.prompt) })), ...local];
+    if (back.length) this.host.post(draftOf(back));
   }
 
   /** All the queued prompts in the next turn, as one (`true`), or one per turn. */
@@ -226,6 +229,24 @@ export class ChatQueue {
   resume(): void {
     void this.host.worker()?.resume().catch((error: unknown) => this.host.error(`Could not resume the queue: ${messageOf(error)}`));
   }
+}
+
+/** The files a queued prompt the worker gave back attaches. */
+function takenAttachments(prompt: readonly ContentBlock[] | undefined): Attachment[] {
+  return (prompt ?? []).flatMap((block) => attachmentOf(block) ?? []);
+}
+
+/** Messages back into the composer: their text, and the files they attach. */
+function draftOf(items: { text: string; attachments?: Attachment[] }[]): Extract<HostMessage, { type: 'draft' }> {
+  const attachments = items.flatMap((item) => item.attachments ?? []);
+  return {
+    type: 'draft',
+    text: items
+      .map((item) => item.text)
+      .filter(Boolean)
+      .join('\n\n'),
+    ...(attachments.length ? { attachments } : {})
+  };
 }
 
 function messageOf(error: unknown): string {
