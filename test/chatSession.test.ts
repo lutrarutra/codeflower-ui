@@ -339,8 +339,8 @@ test('on a worker with a queue, prompts wait there and every change goes through
     ['sendNow', 'q-2']
   ]);
   assert.equal(order.length, 0);
-  // Nothing waits here: the views show what the worker says, paused too.
-  assert.equal(lastOf(messages, 'queue'), undefined);
+  // Nothing waits here, once the worker has them: the views show what the worker says, paused too.
+  assert.deepEqual(lastOf(messages, 'queue'), { type: 'queue', items: [] });
   chat.queueChanged({ items: [{ id: 'q-1', title: 'one', editable: true }, { id: 'q-4', title: 'Wrap up' }], paused: { stopReason: 'refusal' } });
   assert.deepEqual(lastOf(messages, 'queue'), {
     type: 'queue',
@@ -390,7 +390,8 @@ test('in the window, together sends the queued messages as one, and a second mes
   assert.equal(lastOf(messages, 'queue')?.together, true);
   chat.setState({ busy: false });
   assert.deepEqual(sent, ['one\n\ntwo\n\nthree']);
-  assert.deepEqual(lastOf(messages, 'queue'), { type: 'queue', items: [] });
+  // On its way until the chat records it.
+  assert.deepEqual(lastOf(messages, 'queue'), { type: 'queue', items: [], sending: [{ id: 'sending-1', text: 'one\n\ntwo\n\nthree' }] });
 });
 
 test('a prompt the worker could not take waits in the window', async () => {
@@ -407,4 +408,41 @@ test('a prompt the worker could not take waits in the window', async () => {
   assert.deepEqual(lastOf(messages, 'queue')?.items, [{ id: 'queued-1', title: 'one', editable: true }]);
   chat.setState({ busy: false });
   assert.deepEqual(sent, ['one']);
+});
+
+test('a message shows as on its way until the chat records it, or its turn ends', async () => {
+  const t = '2026-12-08T10:00:00.000Z';
+  let finish!: () => void;
+  const chat = new ChatSession('worker', 'session', { live: true, busy: false }, actions(() => new Promise<void>((resolve) => (finish = resolve))));
+  const messages: HostMessage[] = [];
+  chat.host.listen((message) => messages.push(message));
+
+  chat.host.send({ type: 'prompt', text: 'hello' });
+  assert.deepEqual(lastOf(messages, 'queue')?.sending, [{ id: 'sending-1', text: 'hello' }]);
+
+  // A bridge for several windows echoes it when the turn starts; the views have it before the muted one goes.
+  chat.post({ type: 'entry', entry: { t, kind: 'prompt', prompt: [{ type: 'text', text: 'hello' }] } });
+  assert.equal(lastOf(messages, 'queue')?.sending, undefined);
+  assert.ok(messages.findLastIndex((message) => message.type === 'entry') < messages.findLastIndex((message) => message.type === 'queue'));
+
+  // One the chat never records (it failed) goes when its turn ends.
+  finish();
+  await settle();
+  chat.host.send({ type: 'prompt', text: 'again' });
+  assert.equal(lastOf(messages, 'queue')?.sending?.length, 1);
+  finish();
+  await settle();
+  assert.equal(lastOf(messages, 'queue')?.sending, undefined);
+});
+
+test("a message on its way to the worker's queue shows there until the worker has it", async () => {
+  const worker = workerQueue();
+  const chat = new ChatSession('worker', 'session', { live: true, busy: true }, { ...actions(async () => {}), workerQueue: () => worker.queue });
+  const messages: HostMessage[] = [];
+  chat.host.listen((message) => messages.push(message));
+
+  chat.host.send({ type: 'prompt', text: 'later' });
+  assert.deepEqual(lastOf(messages, 'queue')?.items, [{ id: 'sending-1', title: 'later', sending: true }]);
+  await settle();
+  assert.deepEqual(lastOf(messages, 'queue')?.items, []);
 });

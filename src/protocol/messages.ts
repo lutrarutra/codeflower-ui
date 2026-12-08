@@ -382,6 +382,17 @@ export interface QueuedPromptSummary {
   title: string;
   /** The user wrote it in the composer, and can take it back to edit. */
   editable?: boolean;
+  /** On its way to the worker's queue: shown, but not there yet to change. */
+  sending?: boolean;
+}
+
+/** A message on its way to the agent, which the chat shows muted until the agent has it. */
+export interface SendingPrompt {
+  id: string;
+  text: string;
+  /** An action's prompt shows as its title. */
+  action?: boolean;
+  files?: Attachment[];
 }
 
 /** Why a chat's queue on the worker waits: a turn ended otherwise than with end_turn. */
@@ -452,7 +463,7 @@ export type HostMessage =
   /** The notice no longer holds, e.g. the chat reconnected. */
   | { type: 'clearNotice' }
   /** `together`: all of them go in the next turn, as one prompt, instead of one per turn. */
-  | { type: 'queue'; items: QueuedPromptSummary[]; paused?: QueuePaused; together?: boolean }
+  | { type: 'queue'; items: QueuedPromptSummary[]; paused?: QueuePaused; together?: boolean; sending?: SendingPrompt[] }
   /** Text for the composer: a queued message to edit, or those a stop took off the queue. */
   | { type: 'draft'; text: string; attachments?: Attachment[] }
   /** The answer to an `upload` call. */

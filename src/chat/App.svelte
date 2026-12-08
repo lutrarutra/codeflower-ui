@@ -7,6 +7,7 @@
     type PendingPermission,
     type PendingQuestion,
     type QueuedPromptSummary,
+    type SendingPrompt,
     type QueuePaused,
     type SandboxChat,
     type SessionStatus,
@@ -120,6 +121,8 @@
   let config = $state<SessionConfigOption[]>([]);
   let usage = $state<ChatUsage>({ session: null, account: null });
   let queued = $state<QueuedPromptSummary[]>([]);
+  /** The user's messages on their way to the agent, shown muted until it has them. */
+  let sending = $state<SendingPrompt[]>([]);
   /** The worker stopped sending the queue after a turn that did not end normally. */
   let queuePaused = $state<QueuePaused | undefined>(undefined);
   /** All the queued messages go in the next turn, as one; offered once two or more wait. */
@@ -178,6 +181,7 @@
         break;
       case 'queue':
         queued = message.items;
+        sending = message.sending ?? [];
         queuePaused = message.paused;
         queueTogether = message.together === true;
         break;
@@ -640,6 +644,7 @@
     fork={chat.fork === true && chat.live && !chat.subagent && !orchestrator}
     origin={chat.origin}
     {shareWith}
+    {sending}
   />
 
   {#if permission?.upload}
@@ -702,6 +707,14 @@
         {/if}
       </div>
       {#each queued as item, index (item.id)}
+        {#if item.sending}
+          <!-- On its way to the worker's queue: nothing to change on it yet. -->
+          <div class="flex items-center gap-2 rounded-lg py-1 pr-1 pl-2.5 text-muted" title="Sending…">
+            <span class="text-[0.85em] tabular-nums">{index + 1}</span>
+            <span class="min-w-0 flex-1 truncate">{item.title}</span>
+            <span class="codicon codicon-loading codicon-modifier-spin grid size-6 shrink-0 place-items-center" aria-label="Sending"></span>
+          </div>
+        {:else}
         <div class="flex items-center gap-2 rounded-lg bg-card py-1 pr-1 pl-2.5 shadow-(--cf-elevation)">
           <span class="text-[0.85em] text-muted tabular-nums">{index + 1}</span>
           {#if item.editable}
@@ -735,6 +748,7 @@
             <span class="codicon codicon-close"></span>
           </button>
         </div>
+        {/if}
       {/each}
     </section>
   {/if}

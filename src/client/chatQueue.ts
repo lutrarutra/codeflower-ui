@@ -1,8 +1,8 @@
 import type { ContentBlock } from '@agentclientprotocol/sdk';
-import type { ActionPromptMeta, Attachment, ChatAction, HostMessage } from '../protocol/messages.ts';
+import type { ActionPromptMeta, Attachment, ChatAction, HostMessage, QueuedPromptSummary, SendingPrompt } from '../protocol/messages.ts';
 import type { WorkerQueue } from './codeflower.ts';
 import { PromptQueue } from './promptQueue.ts';
-import { attachmentOf } from './uploads.ts';
+import { attachmentOf, attachmentsTitle } from './uploads.ts';
 import type { ChatWorkerQueue } from './workerConnection.ts';
 
 /** What a chat's host (the extension's panel, the app page's session) gives its queue. */
@@ -36,6 +36,14 @@ export class ChatQueue {
   /** What the worker last said of its queue for the chat. */
   private remote: WorkerQueue = { items: [] };
   private sending = false;
+  /**
+   * Messages on their way, which the chat shows muted so a slow network does not look like nothing
+   * happened: to the agent until the chat records them (`prompted`), and to the worker's queue until
+   * it has them.
+   */
+  private toTurn: SendingPrompt[] = [];
+  private toQueue: QueuedPromptSummary[] = [];
+  private nextSending = 1;
 
   constructor(host: ChatQueueHost) {
     this.host = host;
@@ -51,9 +59,10 @@ export class ChatQueue {
     const together = this.remote.items.length ? this.remote.together : this.local.together;
     return {
       type: 'queue',
-      items: [...this.remote.items, ...this.local.summaries()],
+      items: [...this.remote.items, ...this.toQueue, ...this.local.summaries()],
       ...(this.remote.paused ? { paused: this.remote.paused } : {}),
-      ...(together ? { together: true } : {})
+      ...(together ? { together: true } : {}),
+      ...(this.toTurn.length ? { sending: this.toTurn } : {})
     };
   }
 
@@ -68,6 +77,34 @@ export class ChatQueue {
       ...(queue.paused ? { paused: queue.paused } : {}),
       ...(queue.together ? { together: true } : {})
     };
+    this.publish();
+  }
+
+  /**
+   * The chat recorded a prompt, from this window or another: the oldest message on its way to the
+   * agent is in the chat now. Hosts call it for each `prompt` entry, after the views have it.
+   */
+  prompted(): void {
+    if (this.toTurn.shift()) this.publish();
+  }
+
+  /** A message on its way to the agent; shown once the caller publishes. */
+  private toAgent(text: string, action?: ActionPromptMeta, files?: Attachment[]): SendingPrompt {
+    const item: SendingPrompt = {
+      id: `sending-${this.nextSending++}`,
+      text: action ? action.title : text,
+      ...(action ? { action: true } : {}),
+      ...(files?.length ? { files } : {})
+    };
+    this.toTurn.push(item);
+    return item;
+  }
+
+  /** It got there, or did not: either way it is no longer on its way. */
+  private arrived(item: SendingPrompt): void {
+    const index = this.toTurn.indexOf(item);
+    if (index < 0) return;
+    this.toTurn.splice(index, 1);
     this.publish();
   }
 
@@ -106,6 +143,10 @@ export class ChatQueue {
   private async enqueue(text: string, options: QueueOptions, now = false): Promise<void> {
     const worker = this.host.worker();
     if (worker) {
+      // The worker tells of its new queue before it answers.
+      const sending = { id: `sending-${this.nextSending++}`, title: options.title ?? attachmentsTitle(text, options.attachments), sending: true };
+      this.toQueue.push(sending);
+      this.publish();
       try {
         if (options.replace) this.dropLocal();
         const id = await worker.add(text, options);
@@ -113,6 +154,9 @@ export class ChatQueue {
         return;
       } catch {
         // The worker could not take it (it went, or predates a method): this window keeps it.
+      } finally {
+        this.toQueue = this.toQueue.filter((item) => item !== sending);
+        this.publish();
       }
     }
     if (options.replace) {
@@ -133,10 +177,15 @@ export class ChatQueue {
 
   private async sendPrompt(text: string, action?: ActionPromptMeta, attachments?: Attachment[]): Promise<void> {
     this.sending = true;
+    const shown = this.toAgent(text, action, attachments);
     try {
-      await this.host.prompt(text, action, attachments);
+      const turn = this.host.prompt(text, action, attachments);
+      // A host that records the prompt at once has called `prompted` by now.
+      if (this.toTurn.includes(shown)) this.publish();
+      await turn;
     } finally {
       this.sending = false;
+      this.arrived(shown);
       this.flush();
     }
   }
@@ -162,9 +211,12 @@ export class ChatQueue {
     if (!item) return;
     // A command or an action is a prompt of its own.
     if (this.host.state().steer && item.editable && !item.text.trimStart().startsWith('/')) {
+      const shown = this.toAgent(item.text, undefined, item.attachments);
       this.publish();
       // A message the turn could not take is sent another way; no notice for it.
-      if (await this.host.steer(item.text, item.attachments).catch(() => false)) return;
+      const took = await this.host.steer(item.text, item.attachments).catch(() => false);
+      this.arrived(shown);
+      if (took) return;
     }
     this.local.putFirst(item);
     this.publish();

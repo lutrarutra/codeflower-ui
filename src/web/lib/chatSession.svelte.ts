@@ -220,8 +220,11 @@ export class ChatSession {
   }
 
   post(message: HostMessage): void {
+    // After the views have it, so the message on its way gives way to it, not to nothing.
+    const prompted = message.type === 'entry' && message.entry.kind === 'prompt';
     if (message.type === 'entry' && this.held) {
       this.held.push(message.entry);
+      if (prompted) this.queue.prompted();
       return;
     }
     switch (message.type) {
@@ -272,6 +275,7 @@ export class ChatSession {
         break;
     }
     for (const listener of this.listeners) listener(message);
+    if (prompted) this.queue.prompted();
   }
 
   setState(update: Partial<ChatState>): void {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { PermissionOption } from '@agentclientprotocol/sdk';
-  import { agentPresentation, type ChatOrigin, type TranscriptEntry } from '../../protocol/messages.ts';
+  import { agentPresentation, type ChatOrigin, type SendingPrompt, type TranscriptEntry } from '../../protocol/messages.ts';
   import { shareable } from '../../protocol/orchestrators.ts';
   import { highlighted } from './editor/highlight.ts';
   import Markdown from './Markdown.svelte';
@@ -37,7 +37,8 @@
     waiting = false,
     fork = false,
     origin,
-    shareWith = []
+    shareWith = [],
+    sending = []
   }: {
     entries: TranscriptEntry[];
     /** The index of `entries[0]` in the chat's transcript; above 0, earlier entries load on scrolling up. */
@@ -60,6 +61,8 @@
     origin?: ChatOrigin;
     /** What the user may share with this chat's orchestrators (those set to ask): a button on such files shown. */
     shareWith?: ('figure' | 'report')[];
+    /** The user's messages on their way to the agent: muted, after the rest, until the chat has them. */
+    sending?: SendingPrompt[];
   } = $props();
   // Files shared from this view, which say so.
   let shared = $state<string[]>([]);
@@ -159,7 +162,7 @@
   // feedback from a file preview), and when a chat's transcript has loaded.
   let lastUserItem: string | undefined;
   $effect(() => {
-    const lastUser = items.findLast((item) => item.kind === 'user' || item.kind === 'action')?.id;
+    const lastUser = sending.at(-1)?.id ?? items.findLast((item) => item.kind === 'user' || item.kind === 'action')?.id;
     const sent = lastUserItem !== undefined && lastUser !== lastUserItem;
     lastUserItem = lastUser;
     if (sent || loading) {
@@ -680,6 +683,26 @@
   {:else}
     {#each items as item, index (item.id)}{@render row(item, items[index - 1])}{/each}
   {/if}
+
+  {#each sending as message (message.id)}
+    <!-- Sent, but the agent does not have it yet (e.g. a slow network): muted, so the send shows at once. -->
+    <div class="flex max-w-[85%] flex-col items-end gap-0.5 self-end max-[640px]:max-w-[92%]" aria-busy="true">
+      {#if message.text || !message.files?.length}
+        <div
+          class="wrap-anywhere max-w-full rounded-[18px] rounded-br-md border-[1.5px] border-dashed border-indigo bg-indigo-soft px-3.5 py-2 whitespace-pre-wrap text-ink"
+        >
+          {#if message.action}<span class="codicon codicon-chevron-right text-[11px]!"></span>{/if}
+          {message.text}
+        </div>
+      {/if}
+      {#if message.files?.length}
+        <AttachedFiles files={message.files} id={message.id} />
+      {/if}
+      <span class="flex items-center gap-1 text-[0.72em] text-muted">
+        <span class="codicon codicon-loading codicon-modifier-spin text-[11px]!"></span> Sending…
+      </span>
+    </div>
+  {/each}
 
   {#if busy && !fold}
     <div class="flex items-center gap-1.5 py-1" aria-label="The agent is working">
