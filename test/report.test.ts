@@ -18,6 +18,12 @@ test('puts the policy and the bridge before the report runs', () => {
   assert.ok(isStorytellerReport('<meta name="generator" content="storyteller 0.4">'));
 });
 
+test('a srcdoc frame keeps section links in the report', () => {
+  const html = interactiveHtml('<html><head><base href="https://example.org/"></head><body><a href="#b">b</a></body></html>', { srcdoc: true });
+  assert.ok(html.indexOf('<base href="about:srcdoc">') < html.indexOf('https://example.org/'));
+  assert.ok(!interactiveHtml('<p>bare</p>').includes('<base'));
+});
+
 test('accepts only the bridge messages from a report', () => {
   assert.deepEqual(reportMessage({ type: 'send', text: 'x'.repeat(30000) }), { type: 'send', text: 'x'.repeat(20000) });
   assert.deepEqual(reportMessage({ type: 'reload' }), { type: 'reload' });

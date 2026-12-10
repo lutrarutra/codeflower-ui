@@ -41,7 +41,7 @@
     return untrack(() => {
       shown = html;
       const nonce = document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce ?? '';
-      return withNonce(interactiveHtml(html), nonce);
+      return withNonce(interactiveHtml(html, { srcdoc: true }), nonce);
     });
   });
   /**

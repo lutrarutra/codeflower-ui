@@ -55,9 +55,20 @@ const BRIDGE = `<script>(() => {
   });
 })();</script>`;
 
-/** The report with the policy and the host bridge at the start of its head. */
-export function interactiveHtml(html: string): string {
-  const head = `<meta http-equiv="Content-Security-Policy" content="${REPORT_CSP}">${BRIDGE}`;
+/**
+ * A frame written with srcdoc resolves links against its parent's address, so a link
+ * to a section (`#results`) would load the parent's page into the frame. Against its
+ * own address (`about:srcdoc`) the link only scrolls, and other relative links lead
+ * nowhere. The first base of a page counts, so the report's own comes too late.
+ */
+const SRCDOC_BASE = '<base href="about:srcdoc">';
+
+/**
+ * The report with the policy and the host bridge at the start of its head, and, for
+ * a frame written with srcdoc, the base its links need.
+ */
+export function interactiveHtml(html: string, { srcdoc = false }: { srcdoc?: boolean } = {}): string {
+  const head = `${srcdoc ? SRCDOC_BASE : ''}<meta http-equiv="Content-Security-Policy" content="${REPORT_CSP}">${BRIDGE}`;
   const match = /<head[^>]*>/i.exec(html);
   if (match) return html.slice(0, match.index + match[0].length) + head + html.slice(match.index + match[0].length);
   return `<!doctype html><html><head>${head}</head><body>${html}</body></html>`;
