@@ -475,6 +475,8 @@ export interface EndpointCheck {
 export interface SavedCredentials {
   deepseekKey: boolean;
   openaiCompatible?: { baseURL: string; models: EndpointModel[]; reasoningEfforts: string[]; hasKey: boolean };
+  /** The app config's endpoint (base_url), which takes the saved one's place while the sandbox runs. */
+  fromConfig?: { baseURL: string };
 }
 
 export interface DshCredentials {

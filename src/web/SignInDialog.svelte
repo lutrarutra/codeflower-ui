@@ -149,6 +149,12 @@
             ? ' The form shows what is saved; change what you need.'
             : ''}
         </p>
+        {#if saved?.fromConfig}
+          <p class="m-0 text-muted">
+            This sandbox uses {saved.fromConfig.baseURL} from the app's config, in place of the endpoint saved here, which is
+            kept for sandboxes without it.
+          </p>
+        {/if}
         <fieldset class="m-0 flex flex-col gap-1.5 border-0 p-0">
           <legend class="sr-only">Which service</legend>
           <label class="flex items-center gap-2"><input type="radio" bind:group={provider} value="deepseek" /> DeepSeek API key</label>
