@@ -34,7 +34,8 @@
   // The narrow top bar names the sandbox of the chat in front.
   const sandbox = $derived.by(() => {
     const worker = app.route.view !== 'server' ? app.worker(app.route.worker) : undefined;
-    return worker && workerTitle(worker);
+    // A sandbox named after its project says it once.
+    return worker && [...new Set(workerTitle(worker).filter(Boolean))];
   });
   /** Chats finished or wait for the user somewhere: the closed drawer says so. */
   const needs = $derived(app.workers.some((worker) => app.attention.count(worker.id) > 0));
@@ -169,13 +170,21 @@
       class="fixed inset-y-0 left-0 z-20 flex shrink-0 -translate-x-full min-[800px]:relative min-[800px]:translate-x-0 {resizing ? '' : 'transition-[translate]'}"
       class:translate-x-0={drawer}
     >
-      <Rail canFold={wide} {folded} {shortcut} {searchShortcut} onToggle={toggle} onNavigate={() => (drawer = false)} onSearch={() => void search?.open()} />
+      <Rail
+        canFold={wide}
+        {folded}
+        {shortcut}
+        {searchShortcut}
+        onToggle={toggle}
+        onNavigate={() => (drawer = false)}
+        onSearch={() => void search?.open()}
+      />
       {#if !folded}
         <div
           class="relative shrink-0 border-r-[1.5px] border-soft-line {wide ? '' : 'w-72 max-w-[calc(85vw-4.5rem)]'}"
           style={wide ? `width: ${Math.min(sidebarWidth, maxWidth())}px` : undefined}
         >
-          <Sidebar canFold={wide} {shortcut} onToggle={toggle} onNavigate={() => (drawer = false)} />
+          <Sidebar onNavigate={() => (drawer = false)} />
           {#if wide}
             <!-- A focusable separator is a widget: it moves with the arrow keys too. -->
             <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -217,7 +226,7 @@
         {#if sandbox}
           <span class="min-w-0 truncate text-[0.85em] text-muted" title={sandbox.join(' · ')}>{sandbox.filter(Boolean).join(' · ')}</span>
         {/if}
-        {#if app.route.view === 'focus' && app.focus.selected && app.focus.narrow}
+        {#if app.route.view === 'focus' && app.focus.mode === 'chat' && app.focus.selected && app.focus.narrow}
           <FocusToggle />
         {/if}
       </header>

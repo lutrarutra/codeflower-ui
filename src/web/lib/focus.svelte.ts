@@ -6,7 +6,20 @@ import { untrack } from 'svelte';
 import type { Worker } from './api.ts';
 import type { Need } from './attention.svelte.ts';
 import { workerTitle } from './format.ts';
-import { arrange, chatPhase, joinPair, nextUp, older, pairs, partnerOf, step, type ChatPhase, type FocusChat, type FocusGroup } from './focusList.ts';
+import {
+  arrange,
+  chatPhase,
+  joinPair,
+  nextUp,
+  older,
+  pairs,
+  partnerOf,
+  step,
+  type BoardGrouping,
+  type ChatPhase,
+  type FocusChat,
+  type FocusGroup
+} from './focusList.ts';
 import { chatTab, tabOf } from './workbench.svelte.ts';
 import type { WebWorker } from './worker.svelte.ts';
 
@@ -27,6 +40,8 @@ export interface FocusOwner {
   /** The name of the computer the sandbox runs on, when the page shows several; else none. */
   machineName?(id: string): string | undefined;
   need(workerId: string, key: string): Need | undefined;
+  /** The user saw the chat's finished turn without opening it (the board's Mark seen). */
+  seen(workerId: string, key: string): void;
   /** The page shows the Focus view. */
   active(): boolean;
   /** The chat it shows changed, e.g. for the page's address. */
@@ -34,15 +49,38 @@ export interface FocusOwner {
 }
 
 const PINS = 'codeflower.focusPins';
+const MODE = 'codeflower.focusMode';
+const GROUPING = 'codeflower.focusBoardGrouping';
+const HIDDEN = 'codeflower.focusBoardHidden';
+
+/** Focus shows one chat with the list beside it, or every chat on a board. */
+export type FocusMode = 'chat' | 'board';
 /** How often the sandboxes' lists of chats are read while the view shows, for the titles of idle chats. */
 const SESSIONS_MS = 10_000;
 
-function loadPins(): string[] {
+function loadList(key: string): string[] {
   try {
-    const pins: unknown = JSON.parse(localStorage.getItem(PINS) ?? '[]');
-    return Array.isArray(pins) ? pins.filter((pin) => typeof pin === 'string') : [];
+    const list: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
+    return Array.isArray(list) ? list.filter((item) => typeof item === 'string') : [];
   } catch {
     return [];
+  }
+}
+
+function loadChoice<T extends string>(key: string, choices: readonly T[], fallback: T): T {
+  try {
+    const value = localStorage.getItem(key);
+    return choices.includes(value as T) ? (value as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function keepChoice(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Not kept, e.g. in a private window.
   }
 }
 
@@ -60,7 +98,15 @@ export class Focus {
   narrow = $state(false);
   /** Narrow: the chat or the pane, whichever shows. */
   front = $state<'chat' | 'pane'>('chat');
-  private pins = $state<string[]>(loadPins());
+  /** One chat, or the board; it stays so. */
+  mode = $state<FocusMode>(loadChoice(MODE, ['chat', 'board'] as const, 'chat'));
+  /** The board's columns: by status or by sandbox; it stays so. */
+  grouping = $state<BoardGrouping>(loadChoice(GROUPING, ['status', 'sandbox'] as const, 'status'));
+  /** The sandboxes whose chats the board leaves out, by id; it stays so. */
+  hidden = $state<string[]>(loadList(HIDDEN));
+  /** The chat the board shows in its drawer, without leaving the board. */
+  peek = $state<ChatRef | null>(null);
+  private pins = $state<string[]>(loadList(PINS));
   private readonly owner: FocusOwner;
   /** Each chat's phase as last seen and since when, by tab. */
   private readonly phases = new Map<string, { phase: ChatPhase; since: number }>();
@@ -106,15 +152,53 @@ export class Focus {
     this.owner.selected(this.selected);
   }
 
+  setMode(mode: FocusMode): void {
+    this.mode = mode;
+    if (mode === 'chat') this.peek = null;
+    keepChoice(MODE, mode);
+  }
+
+  /** The list's groups without the sandboxes the board leaves out. */
+  get boardGroups(): FocusGroup[] {
+    if (!this.hidden.length) return this.groups;
+    return this.groups.map((group) => ({ ...group, chats: group.chats.filter((chat) => !this.hidden.includes(chat.workerId)) }));
+  }
+
+  /** Shows or leaves out a sandbox's chats on the board. */
+  toggleHidden(workerId: string): void {
+    this.hidden = this.hidden.includes(workerId) ? this.hidden.filter((id) => id !== workerId) : [...this.hidden, workerId];
+    keepChoice(HIDDEN, JSON.stringify(this.hidden));
+  }
+
+  setGrouping(grouping: BoardGrouping): void {
+    this.grouping = grouping;
+    keepChoice(GROUPING, grouping);
+  }
+
+  /** From the board: the chat itself, in the chat mode. */
+  open(chat: ChatRef): void {
+    this.peek = null;
+    this.select(chat);
+    this.setMode('chat');
+  }
+
+  /** A finished chat leaves the board's Done column without being opened. */
+  markSeen(chat: ChatRef): void {
+    this.owner.seen(chat.workerId, chat.key);
+  }
+
   /** The chat before or after the one shown, in the list's order. */
   move(by: 1 | -1): void {
     const chat = step(this.groups, this.selected, by);
     if (chat) this.select(chat);
   }
 
+  /** The next chat that needs the user; from the board, it opens in the chat mode. */
   goNext(): void {
     const chat = this.next;
-    if (chat) this.select(chat);
+    if (!chat) return;
+    if (this.mode === 'board') this.open(chat);
+    else this.select(chat);
   }
 
   pinned(chat: ChatRef): boolean {

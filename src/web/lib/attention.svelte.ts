@@ -70,6 +70,11 @@ export class Attention {
     return this.unseen[tabOf(workerId, chatTab(key))];
   }
 
+  /** The user saw the chat without opening it: it no longer needs them, until it finishes or waits again. */
+  seen(workerId: string, key: string): void {
+    delete this.unseen[tabOf(workerId, chatTab(key))];
+  }
+
   /** Sandboxes other than this one with chats that need the user. */
   othersNeed(workerId: string | null): number {
     return this.owner.workers().filter((worker) => worker.id !== workerId && this.count(worker.id) > 0).length;

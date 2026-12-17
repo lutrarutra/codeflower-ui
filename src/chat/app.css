@@ -339,7 +339,8 @@ textarea:focus-visible {
   border-color: var(--cf-line);
 }
 
-.chip[aria-expanded='true'] {
+.chip[aria-expanded='true'],
+.chip[aria-pressed='true'] {
   border-color: var(--cf-line);
   background: var(--cf-code);
 }
@@ -382,7 +383,8 @@ textarea:focus-visible {
   color: #1c1b21;
 }
 
-.cf-dark .chip[aria-expanded='true'] {
+.cf-dark .chip[aria-expanded='true'],
+.cf-dark .chip[aria-pressed='true'] {
   border-color: var(--cf-indigo);
 }
 

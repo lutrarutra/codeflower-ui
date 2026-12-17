@@ -446,3 +446,16 @@ test("a message on its way to the worker's queue shows there until the worker ha
   await settle();
   assert.deepEqual(lastOf(messages, 'queue')?.items, []);
 });
+
+test("glances at the latest turn: its agent's step now, and its latest message", () => {
+  const t = '2026-11-02T10:00:00.000Z';
+  const prompt = (text: string) => ({ t, kind: 'prompt' as const, prompt: [{ type: 'text' as const, text }] });
+  const said = (text: string) => ({ t, kind: 'update' as const, update: { sessionUpdate: 'agent_message_chunk' as const, content: { type: 'text' as const, text } } });
+  const tool = { t, kind: 'update' as const, update: { sessionUpdate: 'tool_call' as const, toolCallId: 'c1', title: 'Run the tests', kind: 'execute' as const, status: 'in_progress' as const } };
+  const chat = new ChatSession('worker', 'session', {}, actions(async () => {}));
+  chat.loaded({ entries: [prompt('first'), said('Clustered the cells.\n\nNext: annotation.')], start: 0, context: [] });
+  assert.deepEqual(chat.glance, { activity: 'Writing…', message: 'Clustered the cells. Next: annotation.' });
+  // A new turn that has only started: its step shows, and the turn before's message.
+  chat.loaded({ entries: [prompt('first'), said('Clustered the cells.'), prompt('second'), tool], start: 0, context: [] });
+  assert.deepEqual(chat.glance, { activity: 'Run the tests', message: 'Clustered the cells.' });
+});

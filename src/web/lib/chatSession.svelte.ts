@@ -20,6 +20,7 @@ import {
   type UploadCall,
   type WebviewMessage
 } from '../../protocol/messages.ts';
+import { activity, buildItems, foldTurns, type ChatItem } from '../../chat/lib/transcript.ts';
 import { subagentActive, type SubagentSettings, type SubagentSettingsState, type SubagentSummary } from '../../protocol/subagents.ts';
 import type { ChatUsage } from '../../protocol/usage.ts';
 import { ChatQueue } from '../../client/chatQueue.ts';
@@ -88,6 +89,19 @@ export interface ChatActions {
   restartAgent(chat: ChatSession): Promise<void>;
 }
 
+/** What the Focus board shows of a chat. */
+export interface ChatGlance {
+  /** What its agent does now (its latest step), if anything. */
+  activity: string | null;
+  /** Its agent's latest message, on one line and cut short. */
+  message: string | null;
+}
+
+const GLANCE_MS = 400;
+/** The glance reads this many of the latest entries: enough for a turn's last message. */
+const GLANCE_ENTRIES = 400;
+const GLANCE_CHARS = 320;
+
 export class ChatSession {
   readonly workerId: string;
   key: string;
@@ -100,6 +114,9 @@ export class ChatSession {
   shellsRunning = 0;
   /** The files the agent showed in this chat (`codeflower-show`), the latest last, each once. */
   shown = $state<string[]>([]);
+  /** What the Focus board shows of the chat: what its agent does now, and its latest message. */
+  glance = $state<ChatGlance>({ activity: null, message: null });
+  private glanceTimer: ReturnType<typeof setTimeout> | undefined;
   /** What the user is writing here, kept while the page shows another chat or view. */
   private draft = '';
 
@@ -235,6 +252,7 @@ export class ChatSession {
         this.transcriptKnown = true;
         // The context has the files shown before the page (from workers that send them), so all list at once.
         this.shown = shownFiles([...this.context, ...this.entries], []);
+        this.updateGlance();
         break;
       case 'earlier':
         this.entries = [...message.entries, ...this.entries];
@@ -244,6 +262,11 @@ export class ChatSession {
       case 'entry':
         this.entries.push(message.entry);
         if (message.entry.kind === 'show') this.shown = shownFiles([message.entry], this.shown);
+        // A message streams in many small entries: the board reads them a few times a second.
+        this.glanceTimer ??= setTimeout(() => {
+          this.glanceTimer = undefined;
+          this.updateGlance();
+        }, GLANCE_MS);
         break;
       case 'permission':
         this.permission = message.request;
@@ -276,6 +299,21 @@ export class ChatSession {
     }
     for (const listener of this.listeners) listener(message);
     if (prompted) this.queue.prompted();
+  }
+
+  /** The glance from the latest turn: its agent's step now, and its latest message (or the turn before's). */
+  private updateGlance(): void {
+    const from = Math.max(0, this.entries.length - GLANCE_ENTRIES);
+    const turns = foldTurns(buildItems(this.entries.slice(from), this.start + from));
+    const turn = turns.at(-1);
+    const said = (items: ChatItem[]) => items.findLast((item) => item.kind === 'assistant' && item.text.trim());
+    const latest = turn && said(turn.work);
+    const message = latest ?? (turns.length > 1 ? said(turns.at(-2)!.work) : undefined);
+    const text = message?.kind === 'assistant' ? message.text.replace(/\s+/g, ' ').trim() : '';
+    this.glance = {
+      activity: turn ? activity(turn.work) : null,
+      message: text ? (text.length > GLANCE_CHARS ? `${text.slice(0, GLANCE_CHARS - 1)}…` : text) : null
+    };
   }
 
   setState(update: Partial<ChatState>): void {

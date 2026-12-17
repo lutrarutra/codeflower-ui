@@ -1,7 +1,7 @@
 <script lang="ts">
   // The sidebar beside the rail: the chats (or folders) of the sandbox chosen there, with what can
-  // be done to it, or in Focus the chats of every sandbox. It folds (Ctrl/⌘+B) to give the tabs the
-  // room; the rail stays. Through the tunnel its foot says how the page reaches the computers.
+  // be done to it, or in Focus the chats of every sandbox. It folds (Ctrl/⌘+B, or the rail's
+  // button) to give the tabs the room; the rail stays. Through the tunnel its foot says how the page reaches the computers.
   import { tunnelConnectorId } from '../tunnel/connect.ts';
   import Skeleton from '../chat/lib/Skeleton.svelte';
   import FileTree from './FileTree.svelte';
@@ -12,12 +12,7 @@
   import type { Worker } from './lib/api.ts';
   import { ELSEWHERE_COLOR, inRail, machineColor } from './lib/rail.ts';
 
-  let {
-    canFold = false,
-    shortcut,
-    onToggle,
-    onNavigate
-  }: { canFold?: boolean; shortcut: string; onToggle: () => void; onNavigate: () => void } = $props();
+  let { onNavigate }: { onNavigate: () => void } = $props();
 
   const connectOnly = $derived(app.system?.capabilities.connectOnly ?? false);
   // Through the tunnel, adding sandboxes and quitting stay on the computer itself.
@@ -105,34 +100,20 @@
   }
 </script>
 
-{#snippet fold()}
-  {#if canFold}
-    <button
-      class="ml-auto grid size-7 shrink-0 place-items-center rounded-lg text-muted hover:bg-card hover:text-ink"
-      title="Hide the sidebar ({shortcut})"
-      aria-label="Hide the sidebar"
-      onclick={onToggle}
-    >
-      <span class="codicon codicon-chevron-left"></span>
-    </button>
-  {/if}
-{/snippet}
-
 <div class="flex h-full min-w-0 flex-1 flex-col bg-sunken">
   {#if focusing}
-    <header class="flex items-center gap-2 px-4 pt-4 pb-2">
-      <h2 class="m-0 font-display text-[1.15rem] font-medium">Focus</h2>
+    <!-- As tall as Focus's toolbar beside it, so their lines meet. -->
+    <header class="flex h-12 shrink-0 items-center gap-2 border-b-[1.5px] border-soft-line px-4">
+      <h2 class="m-0 font-display text-[1.15rem] leading-none font-medium">Focus</h2>
       <span class="text-[0.85em] text-muted">every sandbox</span>
-      {@render fold()}
     </header>
-    <FocusList {onNavigate} />
+    <FocusList {onNavigate} board={app.focus.mode === 'board'} />
   {:else if browsed}
     {@const name = workerTitle(browsed)[0]}
-    <header class="flex flex-col gap-1 px-4 pt-4 pb-3">
+    <header class="flex flex-col gap-1 px-4 py-3">
       <div class="flex min-w-0 items-center gap-2">
         <h2 class="m-0 min-w-0 truncate font-display text-[1.15rem] font-medium" title={name}>{name}</h2>
         <span class="tag shrink-0 bg-soft-line text-muted">{statusText(browsed)}</span>
-        {@render fold()}
       </div>
       <div class="flex min-w-0 items-center gap-1.5 text-[0.85em] text-muted">
         <span class="size-2.5 shrink-0 rounded-[3px]" style:background={color(browsed)}></span>
@@ -212,9 +193,8 @@
       </div>
     {/if}
   {:else}
-    <header class="flex items-center gap-2 px-4 pt-4 pb-2">
-      <h2 class="m-0 font-display text-[1.15rem] font-medium">{railed ? 'Sandboxes' : app.workers.length ? 'No sandbox running' : 'No sandboxes yet'}</h2>
-      {@render fold()}
+    <header class="flex h-12 shrink-0 items-center gap-2 px-4">
+      <h2 class="m-0 font-display text-[1.15rem] leading-none font-medium">{railed ? 'Sandboxes' : app.workers.length ? 'No sandbox running' : 'No sandboxes yet'}</h2>
     </header>
     <div class="flex min-h-0 flex-1 flex-col gap-3 px-4">
       {#if !app.listed}

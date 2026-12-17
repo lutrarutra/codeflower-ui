@@ -155,3 +155,57 @@ export function step(groups: FocusGroup[], current: { workerId: string; key: str
   if (at < 0) return flat[0];
   return flat[Math.min(Math.max(at + by, 0), flat.length - 1)];
 }
+
+/** How the Focus board lays its chats out: in a column per group, or per sandbox. */
+export type BoardGrouping = 'status' | 'sandbox';
+
+/** A chat on the board, with the group it is in (a finished one shows apart from an idle one). */
+export interface BoardCard {
+  chat: FocusChat;
+  group: FocusGroupId;
+}
+
+export interface BoardColumn {
+  id: string;
+  label: string;
+  /** The column's group: by status, every column has one. */
+  group?: FocusGroupId;
+  cards: BoardCard[];
+  /** By sandbox: how many of its chats need the user. */
+  needs: number;
+}
+
+const ORDER: FocusGroupId[] = ['waiting', 'working', 'done', 'idle'];
+const BOARD_LABELS: Record<FocusGroupId, string> = { waiting: 'Needs you', working: 'Working', done: 'Done, not seen', idle: 'Recent and pinned' };
+
+/**
+ * The board's columns from the list's groups. By status: one per group, always all four, so the
+ * columns stay where they are. By sandbox: one per sandbox in the order its first chat comes, each
+ * in the list's order (those that need the user first).
+ */
+export function boardColumns(groups: FocusGroup[], by: BoardGrouping): BoardColumn[] {
+  const cards = (group: FocusGroup) => group.chats.map((chat) => ({ chat, group: group.id }));
+  const needs = (list: BoardCard[]) => list.filter((card) => card.group === 'waiting' || card.group === 'done').length;
+  if (by === 'status') {
+    return ORDER.map((id) => {
+      const list = groups.find((group) => group.id === id);
+      const all = list ? cards(list) : [];
+      return { id, label: BOARD_LABELS[id], group: id, cards: all, needs: needs(all) };
+    });
+  }
+  const columns = new Map<string, BoardCard[]>();
+  for (const id of ORDER) {
+    const group = groups.find((one) => one.id === id);
+    if (!group) continue;
+    for (const card of cards(group)) {
+      const list = columns.get(card.chat.sandbox) ?? [];
+      list.push(card);
+      columns.set(card.chat.sandbox, list);
+    }
+  }
+  // A sandbox whose chats need the user comes before one that only works or idles.
+  const first = (list: BoardCard[]) => ORDER.indexOf(list[0]!.group);
+  return [...columns.entries()]
+    .sort(([, a], [, b]) => first(a) - first(b))
+    .map(([sandbox, list]) => ({ id: sandbox, label: sandbox, cards: list, needs: needs(list) }));
+}

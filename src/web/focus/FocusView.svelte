@@ -10,9 +10,12 @@
   import { foldSteps, setFoldSteps } from '../lib/foldSteps.svelte.ts';
   import { favoriteModels, setFavoriteModel } from '../lib/favoriteModels.svelte.ts';
   import { WAITING_FOR, workerTitle } from '../lib/format.ts';
+  import FocusBoard from './FocusBoard.svelte';
   import ShowPane from './ShowPane.svelte';
 
-  const selected = $derived(app.focus.selected);
+  const board = $derived(app.focus.mode === 'board');
+  // The board shows no chat of its own: the chat mode's chat waits until it shows again.
+  const selected = $derived(board ? null : app.focus.selected);
   const worker = $derived(selected ? app.worker(selected.workerId) : undefined);
   const agent = $derived(selected ? app.agent(selected.workerId) : undefined);
   const chat = $derived(selected && agent ? agent.chats[selected.key] : undefined);
@@ -25,7 +28,7 @@
 
   // Nothing chosen yet: the chat that needs the user most, else the first.
   $effect(() => {
-    if (selected || !app.focus.groups.length) return;
+    if (board || selected || !app.focus.groups.length) return;
     untrack(() => {
       const first = app.focus.next ?? app.focus.groups[0]!.chats[0];
       if (first) app.focus.select(first);
@@ -135,8 +138,8 @@
     if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     // By the key's place: Alt+J types a letter on a Mac.
     if (event.code === 'KeyJ') app.focus.goNext();
-    else if (event.key === 'ArrowDown') app.focus.move(1);
-    else if (event.key === 'ArrowUp') app.focus.move(-1);
+    else if (event.key === 'ArrowDown' && !board) app.focus.move(1);
+    else if (event.key === 'ArrowUp' && !board) app.focus.move(-1);
     else return;
     event.preventDefault();
   }
@@ -145,7 +148,37 @@
 <svelte:window onkeydown={keydown} />
 
 <div class="flex h-full flex-col" bind:clientWidth={width}>
-  {#if !selected}
+  <div class="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b-[1.5px] border-soft-line px-3 py-1.5 text-[0.9em]">
+    <div class="flex rounded-full border-[1.5px] border-soft-line bg-card p-0.5" role="tablist" aria-label="Focus shows">
+      {#each [{ id: 'board', label: 'Board', icon: 'project', title: 'Every chat on a board, by what it needs' }, { id: 'chat', label: 'Chat', icon: 'comment-discussion', title: 'One chat, with the list beside it' }] as const as mode (mode.id)}
+        <button
+          role="tab"
+          aria-selected={app.focus.mode === mode.id}
+          title={mode.title}
+          class="flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold pointer-coarse:py-1.5 {app.focus.mode === mode.id ? 'bg-indigo text-on-accent' : 'text-muted hover:text-ink'}"
+          onclick={() => app.focus.setMode(mode.id)}
+        >
+          <span class="codicon codicon-{mode.icon} text-[13px]!"></span>{mode.label}
+        </button>
+      {/each}
+    </div>
+    {#if board}
+      <div class="flex items-center gap-1.5" role="group" aria-label="Columns">
+        <span class="text-muted">By</span>
+        {#each [{ id: 'status', label: 'Status' }, { id: 'sandbox', label: 'Sandbox' }] as const as by (by.id)}
+          <button class="chip" aria-pressed={app.focus.grouping === by.id} onclick={() => app.focus.setGrouping(by.id)}>{by.label}</button>
+        {/each}
+      </div>
+    {/if}
+    {#if next}
+      <span class="ml-auto hidden text-muted min-[700px]:inline" title="Go to the chat that needs you next">
+        <kbd class="rounded border-[1.5px] border-soft-line px-1 font-sans text-[0.85em]">Alt+J</kbd> the next that needs you
+      </span>
+    {/if}
+  </div>
+  {#if board}
+    <div class="min-h-0 flex-1"><FocusBoard /></div>
+  {:else if !selected}
     <div class="grid h-full place-items-center p-8 text-center text-muted">
       <div class="max-w-sm">
         <span class="codicon codicon-pulse text-[32px]!"></span>

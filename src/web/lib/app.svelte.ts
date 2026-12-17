@@ -214,6 +214,7 @@ class AppState {
     elsewhere: (worker) => this.elsewhere(worker),
     machineName: (id) => (this.several ? this.machine(id).name : undefined),
     need: (worker, key) => this.attention.need(worker, key),
+    seen: (worker, key) => this.attention.seen(worker, key),
     active: () => this.route.view === 'focus',
     selected: (chat) => {
       this.wake(chat.workerId);
@@ -427,6 +428,11 @@ class AppState {
 
   /** The tab is in front of its group, on the page in front. */
   shows(tab: string): boolean {
+    if (this.route.view === 'focus' && this.focus.mode === 'board') {
+      // The board shows no chat but the one in its drawer.
+      const peek = this.focus.peek;
+      return !!peek && tab === tabOf(peek.workerId, chatTab(peek.key));
+    }
     if (this.route.view === 'focus') {
       const chat = this.focus.selected;
       const file = this.focus.shownTab();

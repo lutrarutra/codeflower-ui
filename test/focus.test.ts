@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { arrange, chatPhase, joinPair, listed, nextUp, older, pairs, partnerOf, RECENT_MS, same, step, type FocusChat } from '../src/web/lib/focusList.ts';
+import { arrange, boardColumns, chatPhase, joinPair, listed, nextUp, older, pairs, partnerOf, RECENT_MS, same, step, type FocusChat } from '../src/web/lib/focusList.ts';
 
 Reflect.set(globalThis, '$state', Object.assign(<T>(value: T) => value, { snapshot: <T>(value: T): T => structuredClone(value) }));
 const { shownFiles } = await import('../src/web/lib/chatSession.svelte.ts');
@@ -146,4 +146,41 @@ test('an orchestrator and the chat it directs share one row, the more urgent pha
   assert.equal(joinPair(row('claude-o', 'waiting', 1, 'question'), row('dsh-e', 'working', 5)).waitingFor, 'question');
   // The executor's chat is the row's too.
   assert.equal(same(joined, { workerId: 'w', key: 'dsh-e' }), true);
+});
+
+test('the board by status keeps all four columns, each in the list order', () => {
+  const groups = arrange([chat('wait', { phase: 'waiting', since: NOW - 5 }), chat('run', { phase: 'working' }), chat('seen', { updatedAt: NOW })], NOW);
+  const columns = boardColumns(groups, 'status');
+  assert.deepEqual(
+    columns.map((column) => [column.id, column.cards.map((card) => card.chat.key)]),
+    [
+      ['waiting', ['wait']],
+      ['working', ['run']],
+      ['done', []],
+      ['idle', ['seen']]
+    ]
+  );
+  assert.equal(columns[0]!.label, 'Needs you');
+});
+
+test('the board by sandbox puts the sandboxes that need the user first, their chats in the list order', () => {
+  const groups = arrange(
+    [
+      chat('a-idle', { sandbox: 'a', updatedAt: NOW }),
+      chat('b-run', { sandbox: 'b', phase: 'working' }),
+      chat('b-wait', { sandbox: 'b', phase: 'waiting' }),
+      chat('a-done', { sandbox: 'a', unseen: true })
+    ],
+    NOW
+  );
+  const columns = boardColumns(groups, 'sandbox');
+  assert.deepEqual(
+    columns.map((column) => [column.id, column.cards.map((card) => card.chat.key), column.needs]),
+    [
+      ['b', ['b-wait', 'b-run'], 1],
+      ['a', ['a-done', 'a-idle'], 1]
+    ]
+  );
+  // A finished chat keeps its group on the card, so it shows apart from an idle one.
+  assert.equal(columns[1]!.cards[0]!.group, 'done');
 });

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The rail, beside the page also with the sidebar folded: Focus, then the sandboxes that run, by
+  // The rail, beside the page in every view, also with the sidebar folded (its button, under search, folds it): Focus, then the sandboxes that run, by
   // the computer they run on, then + for a new chat (in a sandbox chosen there, or a new one). A computer that can start sandboxes shows even
   // with none. Computers that do not answer and sandboxes that stopped stay off it: the computers
   // button at the bottom (the Server view) lists them, and says that some are hidden.
@@ -210,8 +210,8 @@
     if (!moreChats.length) more = null;
   });
 
-  /** In Focus: its list's chats, in its order. */
-  const queue = $derived(folded && focusing ? app.focus.groups.flatMap((group) => group.chats.map((chat) => ({ chat, group }))) : []);
+  /** In Focus's chat mode: its list's chats, in its order (the board shows them itself). */
+  const queue = $derived(folded && focusing && app.focus.mode === 'chat' ? app.focus.groups.flatMap((group) => group.chats.map((chat) => ({ chat, group }))) : []);
   const queueTiles: Tile[] = $derived(
     queue.slice(0, TILES + 3).map(({ chat, group }, index) => {
       const worker = app.worker(chat.workerId);
@@ -320,33 +320,32 @@
   </button>
 {/snippet}
 
-<div class="flex h-full w-18 shrink-0 flex-col items-center gap-1.5 border-r-[1.5px] border-line bg-soft-line py-3">
+<div class="flex h-full w-18 shrink-0 flex-col items-center gap-1.5 border-r-[1.5px] border-line bg-soft-line pt-2 pb-3">
   <Tulip size={28} />
-  {#if focusing}
-    <!-- In Focus, the same place leads back to the editor, with Focus's chat in front. -->
-    <button
-      class="relative mt-2 grid size-11 shrink-0 place-items-center rounded-xl bg-card text-ink hover:shadow-[0_0_0_1px_var(--cf-line)]"
-      aria-label="Editor"
-      title="Editor: the chat in Focus, with the tabs of the sandboxes"
-      onclick={toEditor}
-    >
-      <span class="codicon codicon-layout text-[18px]!"></span>
-    </button>
-  {:else}
-    <button
-      class="relative mt-2 grid size-11 shrink-0 place-items-center rounded-xl bg-card text-ink hover:shadow-[0_0_0_1px_var(--cf-line)]"
-      aria-label={needs ? `Focus: ${needs} ${needs === 1 ? 'chat needs' : 'chats need'} you` : 'Focus'}
-      title="Focus: the chats of every sandbox, those that need you first"
-      onclick={() => app.go({ view: 'focus' })}
-    >
-      <span class="codicon codicon-pulse text-[18px]!"></span>
-      {#if needs}
-        <span class="absolute -top-1.5 -right-1.5 grid h-4.5 min-w-4.5 place-items-center rounded-full bg-indigo px-1 text-[11px] font-bold text-on-accent ring-2 ring-soft-line"
-          >{needs}</span
-        >
-      {/if}
-    </button>
-  {/if}
+  <!-- The two ways to work: Focus (every sandbox's chats) and the editor (the sandboxes' tabs); the one shown is marked. -->
+  <button
+    class="relative mt-1 grid size-11 shrink-0 place-items-center rounded-xl {focusing ? 'bg-indigo-soft text-indigo shadow-[0_0_0_2px_var(--cf-indigo)]' : 'bg-card text-ink hover:shadow-[0_0_0_1px_var(--cf-line)]'}"
+    aria-label={needs ? `Focus: ${needs} ${needs === 1 ? 'chat needs' : 'chats need'} you` : 'Focus'}
+    aria-current={focusing ? 'page' : undefined}
+    title="Focus: the chats of every sandbox, those that need you first"
+    onclick={() => (focusing ? undefined : app.go({ view: 'focus' }), onNavigate())}
+  >
+    <span class="codicon codicon-pulse text-[18px]!"></span>
+    {#if needs}
+      <span class="absolute -top-1.5 -right-1.5 grid h-4.5 min-w-4.5 place-items-center rounded-full bg-indigo px-1 text-[11px] font-bold text-on-accent ring-2 ring-soft-line"
+        >{needs}</span
+      >
+    {/if}
+  </button>
+  <button
+    class="relative grid size-11 shrink-0 place-items-center rounded-xl {app.route.view === 'chat' ? 'bg-indigo-soft text-indigo shadow-[0_0_0_2px_var(--cf-indigo)]' : 'bg-card text-ink hover:shadow-[0_0_0_1px_var(--cf-line)]'}"
+    aria-label="Editor"
+    aria-current={app.route.view === 'chat' ? 'page' : undefined}
+    title="Editor: the sandboxes' tabs{focusing ? ', with the chat in Focus in front' : ''}"
+    onclick={() => (focusing ? toEditor() : app.route.view === 'chat' ? onNavigate() : (app.go({ view: 'chat' }), onNavigate()))}
+  >
+    <span class="codicon codicon-layout text-[18px]!"></span>
+  </button>
   <span class="my-1 h-[1.5px] w-8 shrink-0 bg-line"></span>
 
   <ul class="m-0 flex min-h-0 w-full flex-1 list-none flex-col items-center gap-2 overflow-y-auto p-0 pt-1.5 scrollbar-none">
@@ -429,6 +428,17 @@
   <button class={ICON} title="Search chats and files ({searchShortcut})" aria-label="Search" aria-haspopup="dialog" onclick={() => (onNavigate(), onSearch())}>
     <span class="codicon codicon-search text-[18px]!"></span>
   </button>
+  {#if canFold}
+    <button
+      class={ICON}
+      title="{folded ? 'Show' : 'Hide'} the sidebar ({shortcut})"
+      aria-label="{folded ? 'Show' : 'Hide'} the sidebar"
+      aria-expanded={!folded}
+      onclick={onToggle}
+    >
+      <span class="codicon codicon-{folded ? 'layout-sidebar-left-off' : 'layout-sidebar-left'} text-[18px]!"></span>
+    </button>
+  {/if}
   {#if !single}
     <button
       class="relative {ICON} {app.route.view === 'server' ? 'bg-card text-ink' : ''}"
@@ -439,17 +449,6 @@
     >
       <span class="codicon codicon-server text-[18px]!"></span>
       {#if quiet.length || hidden}<span class="absolute top-2 right-2 size-2 rounded-full bg-muted ring-2 ring-soft-line"></span>{/if}
-    </button>
-  {/if}
-  {#if canFold}
-    <button
-      class={ICON}
-      title="{folded ? 'Show' : 'Hide'} the sidebar ({shortcut})"
-      aria-label="{folded ? 'Show' : 'Hide'} the sidebar"
-      aria-expanded={!folded}
-      onclick={onToggle}
-    >
-      <span class="codicon codicon-{folded ? 'layout-sidebar-left-off' : 'layout-sidebar-left'} text-[18px]!"></span>
     </button>
   {/if}
 </div>
