@@ -79,6 +79,7 @@ test("shows the bridge's notices apart from the user's messages, each starting t
     title: 'Batch job ended',
     summary: 'align done (6 done)',
     text,
+    aside: false,
     started: 60_000,
     ended: 70_000
   });
@@ -426,5 +427,67 @@ test("shows an orchestrator's message apart from the user's, its note hidden, an
   assert.deepEqual(
     turn.parts.map((part) => (part.kind === 'item' ? part.item.kind : 'steps')),
     ['assistant', 'sent', 'sent']
+  );
+});
+
+test("another chat's messages show apart, start a turn only when woken, and fold in focus mode with what this chat sent", () => {
+  const at = (seconds: number) => new Date(seconds * 1000).toISOString();
+  const note = { type: 'text' as const, text: 'Another chat sent this', _meta: { 'codeflower/chatNote': true } };
+  const from = (how: Record<string, boolean> = {}) => ({ 'codeflower/from': { kind: 'chat', key: 'codex-b', title: 'Refactor', agent: 'codex', ...how } });
+  const items = buildItems([
+    { t: at(0), kind: 'prompt', prompt: [{ type: 'text', text: 'Plot it.' }] },
+    // While the turn runs: another chat's message, and the bridge's note that it edited the same file.
+    { t: at(5), kind: 'prompt', prompt: [note, { type: 'text', text: 'Are you in x.py?', _meta: from({ steered: true }) }] },
+    {
+      t: at(6),
+      kind: 'prompt',
+      prompt: [{ type: 'text', text: 'Another chat just edited x.py', _meta: { 'codeflower/notice': { title: 'Another chat edited this file', summary: 'x.py', steered: true } } }]
+    },
+    { t: at(7), kind: 'sent', to: 'codex-b', what: 'chat', title: 'Refactor', agent: 'codex', outcome: 'steered', text: 'Yes, until noon' },
+    chunk('Plotted.'),
+    { t: at(10), kind: 'turn_end', stopReason: 'end_turn' },
+    // Woken by one: a turn of its own.
+    { t: at(20), kind: 'prompt', prompt: [note, { type: 'text', text: 'Done with x.py', _meta: from() }] },
+    chunk('Noted.'),
+    { t: at(25), kind: 'turn_end', stopReason: 'end_turn' },
+    // Held for the user's message, which it comes with, as does the bridge's note that another chat edited a file.
+    {
+      t: at(30),
+      kind: 'prompt',
+      prompt: [
+        { type: 'text', text: 'Another chat edited y.py', _meta: { 'codeflower/notice': { title: 'Another chat edited this file', summary: 'y.py', held: true } } },
+        note,
+        { type: 'text', text: 'Mind y.py', _meta: from({ held: true }) },
+        { type: 'text', text: 'Now the tables.' }
+      ]
+    }
+  ] as TranscriptEntry[]);
+  assert.deepEqual(
+    items.map((item) => [item.kind, 'text' in item ? item.text : '']),
+    [
+      ['user', 'Plot it.'],
+      ['chatMessage', 'Are you in x.py?'],
+      ['notice', 'Another chat just edited x.py'],
+      ['chatSent', 'Yes, until noon'],
+      ['assistant', 'Plotted.'],
+      ['chatMessage', 'Done with x.py'],
+      ['assistant', 'Noted.'],
+      ['user', 'Now the tables.'],
+      ['notice', 'Another chat edited y.py'],
+      ['chatMessage', 'Mind y.py']
+    ]
+  );
+  assert.deepEqual(items[3], { kind: 'chatSent', id: '3', to: 'codex-b', title: 'Refactor', agent: 'codex', outcome: 'steered', text: 'Yes, until noon' });
+  const woken = items[5];
+  assert.equal(woken.kind === 'chatMessage' && woken.prompt, true);
+  assert.equal(woken.kind === 'chatMessage' ? woken.ended : undefined, 25_000);
+  const turns = foldTurns(items);
+  assert.deepEqual(
+    turns.map((turn) => [turn.prompt?.kind, turn.parts.map((part) => (part.kind === 'item' ? part.item.kind : `${part.steps.map((step) => step.kind).join('+')}`))]),
+    [
+      ['user', ['chatMessage+notice+chatSent', 'assistant']],
+      ['chatMessage', ['assistant']],
+      ['user', ['notice+chatMessage']]
+    ]
   );
 });

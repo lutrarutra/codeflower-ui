@@ -73,7 +73,7 @@ export class ChatQueue {
   /** The worker's queue for the chat: when the chat opens here, and on every change. */
   workerChanged(queue: WorkerQueue): void {
     this.remote = {
-      items: queue.items.map(({ id, title, editable }) => ({ id, title, ...(editable ? { editable } : {}) })),
+      items: queue.items.map(({ id, title, editable, held, from }) => ({ id, title, ...(editable ? { editable } : {}), ...(held ? { held, ...(from ? { from } : {}) } : {}) })),
       ...(queue.paused ? { paused: queue.paused } : {}),
       ...(queue.together ? { together: true } : {})
     };

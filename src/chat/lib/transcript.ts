@@ -5,9 +5,12 @@ import {
   ACTION_PROMPT_META,
   FROM_META,
   NOTICE_PROMPT_META,
+  chatFrom,
   hiddenBlock,
   type ActionPromptMeta,
   type Attachment,
+  type ChatFromMeta,
+  type ChatSendOutcome,
   type FromMeta,
   formFields,
   type FormContent,
@@ -37,12 +40,22 @@ export type ChatItem =
   /** `files`: what the message attaches, in the sandbox's attachments/ folder. */
   | ({ kind: 'user'; id: string; text: string; files?: Attachment[] } & TurnTimes)
   | ({ kind: 'action'; id: string; title: string; text: string } & TurnTimes)
-  /** A prompt of the bridge's own (e.g. a batch job ended): not the user's message, shown apart and folded. */
-  | ({ kind: 'notice'; id: string; title: string; summary: string | null; text: string } & TurnTimes)
+  /**
+   * A prompt of the bridge's own (e.g. a batch job ended): not the user's message, shown apart and folded. `aside`: it
+   * joined the running turn or came with the user's message (e.g. that another chat edited a file), not a turn of its own.
+   */
+  | ({ kind: 'notice'; id: string; title: string; summary: string | null; text: string; aside: boolean } & TurnTimes)
   /** Another chat's message (orchestrators.js): an orchestrator's to this chat, or its executor's question. */
   | ({ kind: 'peer'; id: string; from: FromMeta; text: string } & TurnTimes)
+  /**
+   * A message of another chat of the sandbox (the bridge's peers.js), shown as the bridge's notices are. `prompt`: it
+   * started a turn; otherwise it joined the running one or came with the user's message.
+   */
+  | ({ kind: 'chatMessage'; id: string; from: ChatFromMeta; text: string; prompt: boolean } & TurnTimes)
   /** What this chat sent its orchestrator: the exact text it got, or that the user withheld it. */
   | { kind: 'sent'; id: string; to: string; what: SentWhat; path?: string; text: string; withheld: boolean }
+  /** This chat's message to another chat of the sandbox, and what became of it. */
+  | { kind: 'chatSent'; id: string; to: string; title: string | null; agent: string | null; outcome: ChatSendOutcome | null; text: string }
   | { kind: 'assistant'; id: string; text: string; messageId?: string | null; at: number | null; stamp?: TurnStamp }
   | { kind: 'thought'; id: string; text: string }
   | {
@@ -144,14 +157,21 @@ function blockText(block: ContentBlock): string {
   }
 }
 
+/** The bridge's notice a block is, from its `codeflower/notice`. */
+function blockNotice(block: ContentBlock): { title: string; summary: string | null; aside: boolean } | undefined {
+  const meta = block._meta?.[NOTICE_PROMPT_META];
+  if (typeof meta === 'object' && meta !== null && 'title' in meta && typeof meta.title === 'string') {
+    const summary = 'summary' in meta && typeof meta.summary === 'string' && meta.summary.trim() ? meta.summary : null;
+    const aside = ('steered' in meta && meta.steered === true) || ('held' in meta && meta.held === true);
+    return { title: meta.title, summary, aside };
+  }
+}
+
 /** The bridge's notice a prompt is, from its text block's `codeflower/notice`. */
-function promptNotice(prompt: ContentBlock[]): { title: string; summary: string | null } | undefined {
+function promptNotice(prompt: ContentBlock[]): { title: string; summary: string | null; aside: boolean } | undefined {
   for (const block of prompt) {
-    const meta = block._meta?.[NOTICE_PROMPT_META];
-    if (typeof meta === 'object' && meta !== null && 'title' in meta && typeof meta.title === 'string') {
-      const summary = 'summary' in meta && typeof meta.summary === 'string' && meta.summary.trim() ? meta.summary : null;
-      return { title: meta.title, summary };
-    }
+    const notice = blockNotice(block);
+    if (notice) return notice;
   }
 }
 
@@ -295,25 +315,40 @@ export function buildItems(entries: TranscriptEntry[], start = 0): ChatItem[] {
         {
           // The agent also got what the client added, e.g. the user's earlier shell
           // commands, which the chat shows as their own cards.
-          const shownBlocks = entry.prompt.filter((block) => !hiddenBlock(block));
-          // Files the user attached show under the message, not as its text.
-          const files = shownBlocks.flatMap((block) => attachmentOf(block) ?? []);
-          const prompt = files.length ? shownBlocks.filter((block) => !attachmentOf(block)) : shownBlocks;
-          const written = prompt.map(blockText).join('\n');
-          const text = files.length && written === attachedText(files.length) ? '' : written;
-          const from = promptFrom(prompt);
-          const action = from ? undefined : promptAction(prompt);
-          const notice = from || action ? undefined : promptNotice(prompt);
+          const visible = entry.prompt.filter((block) => !hiddenBlock(block));
           const times = { started: time(entry.t), ended: null };
-          const item: (typeof prompted)[number] = from
-            ? { kind: 'peer', id, from, text, ...times }
-            : action
-              ? { kind: 'action', id, title: action.title, text, ...times }
-              : notice
-                ? { kind: 'notice', id, title: notice.title, summary: notice.summary, text, ...times }
-                : { kind: 'user', id, text, ...(files.length ? { files } : {}), ...times };
-          prompted.push(item);
-          items.push(item);
+          // Other chats' messages, and the bridge's notes put into a turn or before the user's message (another chat
+          // edited a file), are items of their own, after the user's message they came with.
+          const asides = visible.flatMap((block, index): Extract<ChatItem, { kind: 'chatMessage' | 'notice' }>[] => {
+            const from = chatFrom(block);
+            if (from) return [{ kind: 'chatMessage' as const, id: `${id}-${index}`, from, text: blockText(block), prompt: !from.steered && !from.held, ...times }];
+            const notice = blockNotice(block);
+            return notice?.aside ? [{ kind: 'notice' as const, id: `${id}-${index}`, title: notice.title, summary: notice.summary, text: blockText(block), aside: true, ...times }] : [];
+          });
+          const shownBlocks = visible.filter((block) => !chatFrom(block) && !blockNotice(block)?.aside);
+          if (shownBlocks.length || !asides.length) {
+            // Files the user attached show under the message, not as its text.
+            const files = shownBlocks.flatMap((block) => attachmentOf(block) ?? []);
+            const prompt = files.length ? shownBlocks.filter((block) => !attachmentOf(block)) : shownBlocks;
+            const written = prompt.map(blockText).join('\n');
+            const text = files.length && written === attachedText(files.length) ? '' : written;
+            const from = promptFrom(prompt);
+            const action = from ? undefined : promptAction(prompt);
+            const notice = from || action ? undefined : promptNotice(prompt);
+            const item: ChatItem = from
+              ? { kind: 'peer', id, from, text, ...times }
+              : action
+                ? { kind: 'action', id, title: action.title, text, ...times }
+                : notice
+                  ? { kind: 'notice', id, title: notice.title, summary: notice.summary, text, aside: notice.aside, ...times }
+                  : { kind: 'user', id, text, ...(files.length ? { files } : {}), ...times };
+            if (isPrompt(item)) prompted.push(item);
+            items.push(item);
+          }
+          for (const aside of asides) {
+            if (isPrompt(aside)) prompted.push(aside);
+            items.push(aside);
+          }
         }
         break;
       case 'turn_end': {
@@ -377,6 +412,10 @@ export function buildItems(entries: TranscriptEntry[], start = 0): ChatItem[] {
         items.push({ kind: 'attached', id, files: entry.files, message: entry.message ?? null, at: time(entry.t) });
         break;
       case 'sent':
+        if (entry.what === 'chat') {
+          items.push({ kind: 'chatSent', id, to: entry.to, title: entry.title ?? null, agent: entry.agent ?? null, outcome: entry.outcome ?? null, text: entry.text ?? '' });
+          break;
+        }
         items.push({ kind: 'sent', id, to: entry.to, what: entry.what, ...(entry.path ? { path: entry.path } : {}), text: entry.text ?? '', withheld: entry.withheld === true });
         break;
       case 'question':
@@ -547,10 +586,17 @@ export interface Turn {
 
 const SHOWN = new Set<ChatItem['kind']>(['assistant', 'show', 'attached', 'shell', 'stop', 'task', 'sent']);
 
-/** What starts a turn: the user's message, an action, a notice of the bridge's, another chat's message. */
-export type PromptKind = 'user' | 'action' | 'notice' | 'peer';
+/**
+ * What starts a turn: the user's message, an action, a notice of the bridge's, another chat's message. A notice or
+ * another chat's message that joined the running turn, or came with the user's message, does not.
+ */
+export type PromptKind = 'user' | 'action' | 'notice' | 'peer' | 'chatMessage';
 export const isPrompt = (item: ChatItem): item is Extract<ChatItem, { kind: PromptKind }> =>
-  item.kind === 'user' || item.kind === 'action' || item.kind === 'notice' || item.kind === 'peer';
+  item.kind === 'user' ||
+  item.kind === 'action' ||
+  (item.kind === 'notice' && !item.aside) ||
+  item.kind === 'peer' ||
+  (item.kind === 'chatMessage' && item.prompt);
 
 /**
  * Splits the chat at each prompt, and each turn at what shows, so the agent's

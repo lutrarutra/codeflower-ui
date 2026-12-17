@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { PermissionOption } from '@agentclientprotocol/sdk';
-  import { agentPresentation, type ChatOrigin, type SendingPrompt, type TranscriptEntry } from '../../protocol/messages.ts';
+  import { agentPresentation, type ChatOrigin, type ChatSendOutcome, type SendingPrompt, type TranscriptEntry } from '../../protocol/messages.ts';
   import { shareable } from '../../protocol/orchestrators.ts';
   import { highlighted } from './editor/highlight.ts';
   import Markdown from './Markdown.svelte';
@@ -19,6 +19,17 @@
 
   /** Tool output that is a unified diff, e.g. from `git diff`. */
   const looksLikeDiff = (text: string) => /^@@ .* @@/m.test(text) && /^[+-]/m.test(text);
+  // What became of this chat's message to another (peers.js).
+  const sentOutcome = (outcome: ChatSendOutcome | null) =>
+    outcome === 'steered'
+      ? 'it took it in its turn'
+      : outcome === 'woken'
+        ? 'it started a turn'
+        : outcome === 'queued-turn'
+          ? 'after its turn'
+          : outcome === 'held'
+            ? "with the user's next message there"
+            : '';
 
   const host = chatHost();
   const send: ChatHost['send'] = (message) => host.send(message);
@@ -307,6 +318,47 @@
       </div>
       <div class="min-w-0 wrap-anywhere"><Markdown text={item.text} openFile={(path) => send({ type: 'openFile', path })} /></div>
     </div>
+  {:else if item.kind === 'chatMessage' || item.kind === 'chatSent'}
+    <!-- A message between this chat and another of the sandbox (peers.js): neither the user's nor this agent's words,
+         a line apart as the bridge's notices are; open in the chat, folded in focus mode. -->
+    {@const other = item.kind === 'chatMessage' ? { key: item.from.key, title: item.from.title ?? null, agent: item.from.agent } : { key: item.to, title: item.title, agent: item.agent ?? undefined }}
+    {@const color = agentPresentation(other.agent)?.color ?? 'var(--cf-violet)'}
+    <details class="group min-w-0 self-stretch text-muted" open={!fold}>
+      <summary
+        class="flex min-w-0 cursor-pointer list-none items-center gap-1.5 rounded-xl border-[1.5px] border-dashed border-soft-line px-2.5 py-1 text-[0.85em] select-none hover:text-ink"
+        title={item.kind === 'chatMessage' ? "Sent to the agent by another chat's agent, not by you" : 'Sent by the agent to another chat'}
+      >
+        <span
+          class="codicon codicon-{item.kind === 'chatSent' && item.outcome === 'skipped' ? 'circle-slash' : item.kind === 'chatSent' ? 'arrow-small-right' : 'comment-discussion'} shrink-0"
+          style:color={color}
+        ></span>
+        <span class="shrink-0 font-semibold">
+          {item.kind === 'chatMessage' ? 'Message from' : item.outcome === 'skipped' ? 'Not sent to' : 'Message to'}
+        </span>
+        <button
+          type="button"
+          class="link min-w-0 truncate"
+          title="Open the chat"
+          onclick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            send({ type: 'openChat', key: other.key });
+          }}>{other.title ?? other.key}</button
+        >
+        {#if item.kind === 'chatMessage' ? item.from.held || item.from.steered : item.outcome && item.outcome !== 'skipped'}
+          <span class="min-w-0 truncate">
+            · {item.kind === 'chatMessage' ? (item.from.held ? 'came with the next message' : 'while it worked') : sentOutcome(item.outcome)}
+          </span>
+        {/if}
+        <span class="ml-auto flex shrink-0 items-center gap-1">
+          {#if item.kind === 'chatMessage' && item.started !== null}{@render stamp(item.started)}{/if}
+          <span class="codicon codicon-chevron-right transition-transform group-open:rotate-90"></span>
+        </span>
+      </summary>
+      <div class="mt-1.5 ml-3 min-w-0 border-l-2 pl-3 text-[0.9em] text-ink wrap-anywhere" style:border-left-color={color}>
+        <Markdown text={item.text} openFile={(path) => send({ type: 'openFile', path })} />
+      </div>
+    </details>
   {:else if item.kind === 'sent'}
     <!-- Exactly what went to the orchestrator, or that the user withheld it. -->
     <details class="group min-w-0 self-start text-muted">

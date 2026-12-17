@@ -127,7 +127,9 @@
   let queuePaused = $state<QueuePaused | undefined>(undefined);
   /** All the queued messages go in the next turn, as one; offered once two or more wait. */
   let queueTogether = $state(false);
-  const together = $derived(queueTogether && queued.length > 1);
+  // Held messages (another chat's, for the user's next message) do not go on their own.
+  const goingOnTheirOwn = $derived(queued.filter((item) => !item.held).length);
+  const together = $derived(queueTogether && goingOnTheirOwn > 1);
   /** The chat's subagents, and the worker's defaults for them. */
   let subagents = $state<SubagentSummary[]>([]);
   /** The sandbox's chats, for the title's list; asked for when it opens. */
@@ -676,16 +678,18 @@
         {:else}
           <span class="codicon codicon-history text-[12px]!"></span>
           <span class="min-w-0 flex-1">
-            {chat.busy
-              ? together
-                ? 'Next, all together once the agent is done'
-                : 'Next, one per turn once the agent is done'
-              : chat.live
-                ? 'Next'
-                : 'Next, once the session is back'}
+            {!goingOnTheirOwn
+              ? 'Next, with your next message'
+              : chat.busy
+                ? together
+                  ? 'Next, all together once the agent is done'
+                  : 'Next, one per turn once the agent is done'
+                : chat.live
+                  ? 'Next'
+                  : 'Next, once the session is back'}
           </span>
         {/if}
-        {#if queued.length > 1}
+        {#if goingOnTheirOwn > 1}
           <!-- One per turn unless the user ticks it; a second queued message sets it back. -->
           <button
             type="button"
@@ -713,6 +717,25 @@
             <span class="text-[0.85em] tabular-nums">{index + 1}</span>
             <span class="min-w-0 flex-1 truncate">{item.title}</span>
             <span class="codicon codicon-loading codicon-modifier-spin grid size-6 shrink-0 place-items-center" aria-label="Sending"></span>
+          </div>
+        {:else if item.held}
+          <!-- Another chat's message (or the bridge's note) the user's next message takes along: only removed. -->
+          <div
+            class="flex items-center gap-2 rounded-lg border-[1.5px] border-dashed border-soft-line py-1 pr-1 pl-2.5 text-muted"
+            title="Goes with your next message"
+          >
+            <span class="codicon codicon-comment-discussion shrink-0 text-violet"></span>
+            <span class="min-w-0 flex-1 truncate">{item.title}</span>
+            <span class="shrink-0 text-[0.8em] max-[640px]:hidden">with your next message</span>
+            <button
+              type="button"
+              class="grid size-6 shrink-0 place-items-center rounded-md hover:bg-soft-line hover:text-ink"
+              title="Remove: it does not go"
+              aria-label="Remove {item.title}"
+              onclick={() => send({ type: 'removeQueued', id: item.id })}
+            >
+              <span class="codicon codicon-close"></span>
+            </button>
           </div>
         {:else}
         <div class="flex items-center gap-2 rounded-lg bg-card py-1 pr-1 pl-2.5 shadow-(--cf-elevation)">

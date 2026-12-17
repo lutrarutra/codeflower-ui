@@ -80,7 +80,11 @@ export type TranscriptEntry =
   // What went from this chat to an orchestrator (orchestrators.js): its reply or question, or that the user withheld it.
   | SentEntry;
 
-/** What this chat sent its orchestrator `to`: a reply, a question, a script it read, or the map of ideas it read; the exact text it got. */
+/**
+ * What this chat sent its orchestrator `to`: a reply, a question, a script it read, or the map of ideas it read; the
+ * exact text it got. Or (`chat`) its message to another chat of the sandbox, with that chat's title and agent and
+ * what became of it.
+ */
 export interface SentEntry {
   t: string;
   kind: 'sent';
@@ -91,9 +95,16 @@ export interface SentEntry {
   text: string;
   withheld?: boolean;
   stopReason?: string | null;
+  /** For `chat`: the other chat's title and agent, and what became of the message. */
+  title?: string;
+  agent?: AgentName;
+  outcome?: ChatSendOutcome;
 }
 
-export type SentWhat = 'reply' | 'question' | 'code' | 'roots';
+export type SentWhat = 'reply' | 'question' | 'code' | 'roots' | 'chat';
+
+/** What became of a message to another chat: in its turn, a turn now or after its own, with the user's next message there, or not sent. */
+export type ChatSendOutcome = 'steered' | 'woken' | 'queued-turn' | 'held' | 'skipped';
 
 /**
  * A file or folder the user attached, in the sandbox's `attachments/` folder: on its message's
@@ -175,10 +186,38 @@ export interface FromMeta {
   agent?: AgentName;
 }
 
+/**
+ * Another chat's message to this one, from a chat of the same sandbox (the bridge's peers.js; `codeflower/from` of
+ * kind `chat`): it started a turn, joined the running one (`steered`), or came with the user's message (`held`).
+ */
+export interface ChatFromMeta {
+  kind: 'chat';
+  key: string;
+  title?: string;
+  agent?: AgentName;
+  steered?: boolean;
+  held?: boolean;
+}
+
+/** The note the bridge puts before another chat's message, for the agent to read; not shown. */
+export const CHAT_NOTE_META = 'codeflower/chatNote';
+
+/** The chat a block is a message of (`codeflower/from` of kind `chat`), else undefined. */
+export function chatFrom(block: { _meta?: Record<string, unknown> | null }): ChatFromMeta | undefined {
+  const meta = block._meta?.[FROM_META];
+  if (typeof meta !== 'object' || meta === null) return undefined;
+  const from = meta as Partial<ChatFromMeta>;
+  return from.kind === 'chat' && typeof from.key === 'string' ? (from as ChatFromMeta) : undefined;
+}
+
 /** A block the client or bridge adds to a prompt for the agent, which the user did not write and the chat does not show. */
 export function hiddenBlock(block: { _meta?: Record<string, unknown> | null }): boolean {
   return Boolean(
-    block._meta?.[SHELL_CONTEXT_META] || block._meta?.[STEER_NOTE_META] || block._meta?.[FORK_CONTEXT_META] || block._meta?.[ORCHESTRATOR_NOTE_META]
+    block._meta?.[SHELL_CONTEXT_META] ||
+      block._meta?.[STEER_NOTE_META] ||
+      block._meta?.[FORK_CONTEXT_META] ||
+      block._meta?.[ORCHESTRATOR_NOTE_META] ||
+      block._meta?.[CHAT_NOTE_META]
   );
 }
 
@@ -382,6 +421,9 @@ export interface QueuedPromptSummary {
   title: string;
   /** The user wrote it in the composer, and can take it back to edit. */
   editable?: boolean;
+  /** Another chat's message, or a note of the bridge's, that goes only with the next prompt (the user's); `from`: that chat. */
+  held?: boolean;
+  from?: { key: string; title?: string; agent?: AgentName };
   /** On its way to the worker's queue: shown, but not there yet to change. */
   sending?: boolean;
 }
@@ -412,6 +454,9 @@ export const NOTICE_PROMPT_META = 'codeflower/notice';
 export interface NoticePromptMeta {
   title: string;
   summary?: string;
+  /** It joined the running turn (ACP steering), or came with the user's message, rather than starting a turn. */
+  steered?: boolean;
+  held?: boolean;
 }
 
 /** A notice's button: sign the agent in, or take a chat open on another sandbox over. */
