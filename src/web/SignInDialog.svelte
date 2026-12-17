@@ -9,6 +9,7 @@
   import { favoriteModels, setFavoriteModel } from './lib/favoriteModels.svelte.ts';
 
   const signIn = app.signIn;
+  const KEYS_DOCS = 'https://docs.codeflower.app/guides/authentication/#api-keys';
   let dialog: HTMLDialogElement | undefined = $state();
   let apiKey = $state('');
   /** Which keys code flower keeps for the agent. */
@@ -107,6 +108,16 @@
   }
 </script>
 
+{#snippet keyOutside()}
+  <p class="m-0 rounded-lg border-[1.5px] border-soft-line px-3 py-2 text-[0.9em] text-muted" data-testid="key-outside">
+    <span class="codicon codicon-shield align-[-2px]"></span>
+    <span class="font-semibold text-ink">Using an API key?</span> Give it to the app outside the sandbox, in its config or the
+    project's settings: the agent then never sees it, so text that takes the agent over cannot copy it. A key typed here is
+    kept in the project, where the agent can read it.
+    <a href={KEYS_DOCS} target="_blank" rel="noopener noreferrer" class="font-semibold text-indigo underline">How to set it up</a>
+  </p>
+{/snippet}
+
 <dialog
   bind:this={dialog}
   class={step.kind === 'terminal' ? 'max-w-[min(56rem,calc(100vw-2rem))]!' : ''}
@@ -131,12 +142,14 @@
             </li>
           {/each}
         </ul>
+        {@render keyOutside()}
       {/if}
     {:else if step.kind === 'key'}
       <form class="flex flex-col gap-3" onsubmit={submitKey} autocomplete="off">
         <p class="m-0 text-muted">{step.method.description ?? `Paste the API key for ${signIn.label}.`}</p>
         <!-- svelte-ignore a11y_autofocus -->
         <input class="field font-mono" type="password" bind:value={apiKey} placeholder="API key" aria-label="API key" spellcheck="false" autofocus />
+        {@render keyOutside()}
         <footer class="flex justify-end gap-2">
           <button type="button" class="pill" onclick={() => signIn.back()}>Back</button>
           <button type="submit" class="pill pill-primary" disabled={!apiKey.trim()}>Sign in</button>
@@ -149,6 +162,7 @@
             ? ' The form shows what is saved; change what you need.'
             : ''}
         </p>
+        {#if !saved?.fromConfig}{@render keyOutside()}{/if}
         {#if saved?.fromConfig}
           <p class="m-0 text-muted">
             This sandbox uses {saved.fromConfig.baseURL} from the app's config, in place of the endpoint saved here, which is
