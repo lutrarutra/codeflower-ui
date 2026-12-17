@@ -633,7 +633,11 @@ class AppState {
     this.quitting = Boolean(plan.quitting);
   }
 
-  start(): void {
+  /**
+   * Loads the page's own app: as the page starts, and again once the user gave
+   * the key it lacked.
+   */
+  begin(): void {
     // The system first: it says whether this is a sandbox's own page.
     void this.head.loadSystem().then(async () => {
       this.pageAppVersion = this.head.system?.version ?? '';
@@ -641,6 +645,10 @@ class AppState {
       this.moveToNewestPage();
       await this.refreshWorkers();
     });
+  }
+
+  start(): void {
+    this.begin();
     setInterval(() => {
       if (document.hidden && Date.now() - this.lastPoll < HIDDEN_MS) return;
       void this.refreshWorkers();

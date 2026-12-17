@@ -3,6 +3,7 @@
   import ChatView from './ChatView.svelte';
   import FocusToggle from './focus/FocusToggle.svelte';
   import FocusView from './focus/FocusView.svelte';
+  import KeyNeeded from './KeyNeeded.svelte';
   import QuitDialog from './QuitDialog.svelte';
   import QuittingBanner from './QuittingBanner.svelte';
   import Toasts from './Toasts.svelte';
@@ -158,6 +159,9 @@
       {/if}
     </div>
   </main>
+{:else if app.head.keyRefused}
+  <!-- Opened without its key, or with an old one: the page asks for it. -->
+  <KeyNeeded />
 {:else}
   <div class="flex h-full">
     <nav

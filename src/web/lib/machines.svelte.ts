@@ -30,6 +30,21 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** An answer of the app's API that was not ok, with its status. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+  }
+}
+
+/** The app refused the page's key (or its lack of one): its guard answers 403 to /api/system and /api/workers for nothing else. */
+function keyRefusal(machine: Machine, error: unknown): boolean {
+  return !machine.connectorId && error instanceof ApiError && error.status === 403;
+}
+
 export class Machine {
   /** The connector; none for the page's own origin. */
   readonly connectorId: string | undefined;
@@ -50,6 +65,8 @@ export class Machine {
   /** Lists that failed in a row: each one says again how long it has been failing. */
   private failures = $state(0);
   error = $state('');
+  /** The page's own app refused its key, or its lack of one: the page asks for it. */
+  keyRefused = $state(false);
 
   constructor(connectorId?: string, name = '') {
     this.connectorId = connectorId;
@@ -104,7 +121,7 @@ export class Machine {
       body: options.body === undefined ? undefined : JSON.stringify(options.body)
     });
     const data = (await response.json().catch(() => ({}))) as T & { error?: string };
-    if (!response.ok) throw new Error(data.error || `The app answered ${response.status}`);
+    if (!response.ok) throw new ApiError(data.error || `The app answered ${response.status}`, response.status);
     return data;
   }
 
@@ -127,8 +144,10 @@ export class Machine {
     try {
       this.system = await this.api<SystemInfo>(query ? `/api/system?${new URLSearchParams(query)}` : '/api/system');
       this.systemError = '';
+      this.keyRefused = false;
     } catch (error) {
       this.systemError = describe(error);
+      if (keyRefusal(this, error)) this.keyRefused = true;
     }
   }
 
@@ -141,8 +160,10 @@ export class Machine {
       this.failingSince = null;
       this.failures = 0;
       this.error = '';
+      this.keyRefused = false;
       return true;
     } catch (error) {
+      if (keyRefusal(this, error)) this.keyRefused = true;
       this.failingSince ??= Date.now();
       this.failures++;
       this.error = describe(error);
