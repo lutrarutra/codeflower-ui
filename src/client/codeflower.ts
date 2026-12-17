@@ -60,8 +60,10 @@ export function pageUpTo(page: TranscriptPage, count: number | undefined): Trans
  */
 export interface AgentState extends AgentPresentation {
   name: string;
-  /** Why the agent cannot run in this sandbox, e.g. Claude Code was not downloaded. */
+  /** Why the agent cannot run in this sandbox, e.g. it is not installed. */
   unavailable?: string;
+  /** An agent the sandbox runs from outside its image, not installed: whether and how it installs. */
+  install?: AgentInstall;
   signedIn: boolean;
   /** 'agent': the agent signs in itself (ACP); 'keys': code flower stores keys for it (dsh). */
   credentials: 'agent' | 'keys';
@@ -79,6 +81,21 @@ export interface AgentState extends AgentPresentation {
     /** The chats' prompt queues are on the worker (`_codeflower/queue/*`). */
     promptQueue?: boolean;
   };
+}
+
+/**
+ * The install of an agent the sandbox image runs but does not contain (`_codeflower/agents/install`):
+ * `available` when this sandbox can install it (through the app, or into its own store), and how it goes.
+ */
+export interface AgentInstall {
+  available: boolean;
+  /** The version the image needs. */
+  version: string;
+  state: 'none' | 'installing' | 'error';
+  /** Bytes downloaded, of `total` (0 while unknown). */
+  received?: number;
+  total?: number;
+  message?: string;
 }
 
 /** A chat's prompts waiting on the worker, as every window with it open shows them. */
@@ -728,6 +745,11 @@ export class CodeflowerExtensions {
   /** The sandbox's agents. */
   async agents(): Promise<AgentState[]> {
     return (await this.rpc.request<{ agents: AgentState[] }>('_codeflower/agents', {})).agents;
+  }
+
+  /** Installs an agent the sandbox runs from outside its image; its progress comes with the agents (`_codeflower/agents`). */
+  async installAgent(agent: AgentName): Promise<void> {
+    await this.rpc.request('_codeflower/agents/install', { agent });
   }
 
   usage(): Promise<WorkerUsage> {

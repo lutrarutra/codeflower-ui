@@ -4,6 +4,7 @@
   import AgentIcon from '../../chat/lib/AgentIcon.svelte';
   import type { AgentState } from '../../client/workerConnection.ts';
   import { agentPresentation } from '../../protocol/messages.ts';
+  import { installView } from './agentInstall.ts';
   import type { Worker } from './api.ts';
   import { app } from './app.svelte.ts';
   import UsageChips from './UsageChips.svelte';
@@ -19,6 +20,16 @@
   function signInText(state: AgentState): string {
     if (!state.signedIn) return 'Sign in…';
     return state.credentials === 'keys' ? 'Edit keys and models…' : 'Switch account…';
+  }
+
+  /** Installs an agent the sandbox does not have yet; the agents list follows how it goes. */
+  async function install(state: AgentState): Promise<void> {
+    error = '';
+    try {
+      await agent.installAgent(state.id);
+    } catch (failure) {
+      error = failure instanceof Error ? failure.message : String(failure);
+    }
   }
 
   async function restart(state: AgentState): Promise<void> {
@@ -45,12 +56,13 @@
   <ul class="m-0 flex list-none flex-col gap-2 p-0">
     {#each agent.agents as state (state.id)}
       {@const usage = worker.activity?.agents?.find((candidate) => candidate.id === state.id)?.usage}
+      {@const view = installView(state)}
       <li class="flex flex-wrap items-center gap-x-3 gap-y-1.5" aria-label={state.name}>
         <span class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <AgentIcon agent={agentPresentation(state.id, state)} size="1.25em" />
           <span class="font-semibold">{state.name}</span>
-          {#if state.unavailable}
-            <span class="tag bg-soft-line font-sans text-muted" title={state.unavailable}>can't run here</span>
+          {#if view}
+            <span class="tag font-sans {view.installing ? 'bg-yellow-soft text-orange' : 'bg-soft-line text-muted'}" title={state.unavailable}>{view.tag}</span>
           {:else if state.signedIn}
             <span class="tag bg-green-soft font-sans text-green">signed in</span>
           {:else}
@@ -61,8 +73,17 @@
           {/if}
           <UsageChips {usage} />
         </span>
-        {#if state.unavailable}
-          <span class="w-full text-[0.85em] text-muted">{state.unavailable}</span>
+        {#if view}
+          <span class="flex w-full flex-wrap items-center gap-x-3 gap-y-1.5">
+            <span class="min-w-0 flex-1 text-[0.85em] {state.install?.state === 'error' ? 'text-red' : 'text-muted'}">{view.detail}</span>
+            {#if view.installing}
+              <progress class="h-1.5 w-32" max="1" value={view.fraction} aria-label="Installing {state.name}"></progress>
+            {:else if view.canInstall}
+              <button class="pill pill-small pill-primary" aria-label="{state.install?.state === 'error' ? 'Try installing' : 'Install'} {state.name}" onclick={() => void install(state)}>
+                {state.install?.state === 'error' ? 'Try again' : 'Install'}
+              </button>
+            {/if}
+          </span>
         {:else}
           <span class="flex flex-wrap gap-1.5">
             {#if state.restartPending}

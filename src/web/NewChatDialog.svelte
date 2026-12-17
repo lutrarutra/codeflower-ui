@@ -32,6 +32,8 @@
   const choice = $derived(sandbox ? newChatAgent(sandbox.agents, project, chosen) : undefined);
   /** The agents that could chat once signed in. */
   const signedOut = $derived(sandbox?.agents.filter((agent) => !agent.unavailable && !agent.signedIn) ?? []);
+  /** The agents this sandbox can install. */
+  const notInstalled = $derived(sandbox?.agents.filter((agent) => agent.unavailable && agent.install?.available) ?? []);
   const canOrchestrate = $derived(Boolean(sandbox?.orchestratorAgents.includes('claude')));
 
   /** Asks for a new chat in the sandbox. */
@@ -107,7 +109,14 @@
     }
   }
 
-  /** The sandbox's Manage tab, where its agents sign in. */
+  /** An agent's sign-in, over this dialog; once signed in, the agent can be chosen here. */
+  function signIn(name: AgentName): void {
+    if (!sandbox) return;
+    chosen = name;
+    void app.signIn.start(sandbox, name);
+  }
+
+  /** The sandbox's Manage tab, where its agents are installed. */
   function manage(): void {
     if (!workerId) return;
     dialog?.close();
@@ -153,15 +162,20 @@
       <div class="flex flex-col gap-1.5">
         <span class="text-[0.9em] text-muted">Agent</span>
         {#if sandbox?.agents.length}
-          <AgentSwitch agents={sandbox.agents} selected={choice} onselect={(name) => (chosen = name)} />
-          {#if signedOut.length}
+          <AgentSwitch agents={sandbox.agents} selected={choice} onselect={(name) => (chosen = name)} onsignin={signIn} />
+          {#if signedOut.length && !choice}
             <p class="m-0 text-[0.85em] text-muted">
-              {plural(signedOut.length, 'agent is', 'agents are')} not signed in yet ({signedOut.map((agent) => agent.name).join(', ')}).
-              To chat with {signedOut.length === 1 ? 'it' : 'them'}, sign {signedOut.length === 1 ? 'it' : 'them'} in from
+              Sign in to {signedOut.length === 1 ? signedOut[0].name : 'one of the agents'} to start a chat.
+            </p>
+          {/if}
+          {#if notInstalled.length}
+            <p class="m-0 text-[0.85em] text-muted">
+              {plural(notInstalled.length, 'agent is', 'agents are')} not installed ({notInstalled.map((agent) => agent.name).join(', ')}).
+              Install {notInstalled.length === 1 ? 'it' : 'them'} from
               <button type="button" class="cursor-pointer border-0 bg-transparent p-0 font-semibold text-indigo underline" onclick={manage}>Manage</button>.
             </p>
           {/if}
-          {#if !choice}<p class="m-0 text-[0.85em] text-red">No agent of this sandbox can start a chat yet.</p>{/if}
+          {#if !choice && !signedOut.length}<p class="m-0 text-[0.85em] text-red">No agent of this sandbox can start a chat yet.</p>{/if}
         {:else}
           <Skeleton lines={['100%']} height="3.25rem" />
         {/if}

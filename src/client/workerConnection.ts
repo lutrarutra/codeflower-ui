@@ -951,6 +951,11 @@ export class WorkerConnection {
     return this.bridge.forAgent(agent).restartAgent();
   }
 
+  /** Installs an agent the sandbox does not have; the agents say how it goes, and once it can run. */
+  installAgent(agent: AgentName): Promise<void> {
+    return this.bridge.installAgent(agent);
+  }
+
   // ---- subagents ----
 
   /** What the agent reports of its subagents; undefined when it has none in code flower. */

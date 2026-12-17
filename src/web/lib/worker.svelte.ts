@@ -865,6 +865,11 @@ export class WebWorker {
     await this.require().restartAgent(agent);
   }
 
+  /** Installs an agent the sandbox runs from outside its image; `agents` follows its progress. */
+  async installAgent(agent: AgentName): Promise<void> {
+    await this.require().installAgent(agent);
+  }
+
   // ---- what the agent sends ----
 
   /**
