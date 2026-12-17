@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { effortLevels, matches, SEARCH_FROM, shownGroups, type SelectOption } from '../src/chat/lib/picker.ts';
+import { choices, effortLevels, matches, SEARCH_FROM, shownGroups, type SelectOption } from '../src/chat/lib/picker.ts';
 
 // As OpenCode lists its models: flat, provider/model values, "Provider/Name" names.
 const models: SelectOption = {
@@ -116,4 +116,28 @@ test('effortLevels keeps the levels in order and sets the default apart, whereve
   );
   assert.deepEqual(native.levels.map((level) => level.value), ['off', 'low', 'max']);
   assert.equal(native.byDefault, undefined);
+});
+
+test('a value the agent lists twice is shown once, where it comes first', () => {
+  // As Copilot lists its models: `auto` twice, the second with its usage.
+  const copilot: SelectOption = {
+    id: 'model',
+    name: 'Model',
+    category: 'model',
+    type: 'select',
+    currentValue: 'claude-sonnet-5.5',
+    options: [
+      { value: 'auto', name: 'Auto', description: 'Let Copilot pick the best model' },
+      { value: 'auto', name: 'Auto', description: 'Auto' },
+      { value: 'claude-sonnet-5.5', name: 'Claude Sonnet 5.5' }
+    ]
+  };
+  assert.deepEqual(
+    choices(copilot).map((choice) => [choice.value, choice.description]),
+    [
+      ['auto', 'Let Copilot pick the best model'],
+      ['claude-sonnet-5.5', undefined]
+    ]
+  );
+  assert.deepEqual(names(shownGroups(copilot, '')), [[null, ['auto', 'claude-sonnet-5.5']]]);
 });

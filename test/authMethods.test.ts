@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { AuthMethod } from '@agentclientprotocol/sdk';
-import { isApiKeyMethod, isTerminalMethod, isWebLink, signInPage } from '../src/web/lib/authMethods.ts';
+import { deviceCode, isApiKeyMethod, isTerminalMethod, isWebLink, signInPage } from '../src/web/lib/authMethods.ts';
 
 test('reads how to sign in from the method the agent advertises', () => {
   const method = (fields: Record<string, unknown>) => ({ id: 'm', name: 'M', ...fields }) as AuthMethod;
@@ -18,6 +18,18 @@ test('opens only web links an agent sends', () => {
   assert.equal(isWebLink('javascript:alert(1)'), false);
   assert.equal(isWebLink('file:///etc/passwd'), false);
   assert.equal(isWebLink('not a url'), false);
+});
+
+test('finds the code a device sign-in asks to enter on its page', () => {
+  assert.equal(
+    deviceCode('To authenticate, visit https://github.com/login/device and enter code \x1b[1m9CAB-1606\x1b[22m\r\nWaiting for authorization...'),
+    '9CAB-1606'
+  );
+  assert.equal(deviceCode('Go to https://auth.openai.com/device.\r\nThen enter ABCD-1234'), 'ABCD-1234');
+  // A link's own parts, a code to paste back, or none.
+  assert.equal(deviceCode('visit https://example.com/enter/ABCD-1234/code'), null);
+  assert.equal(deviceCode('Paste code here if prompted > '), null);
+  assert.equal(deviceCode('Starting the sign-in…'), null);
 });
 
 test('finds the page a sign-in command prints, without its colors', () => {

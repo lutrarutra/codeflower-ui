@@ -10,7 +10,7 @@
   import '@xterm/xterm/css/xterm.css';
   import { onMount } from 'svelte';
   import { app } from './lib/app.svelte.ts';
-  import { isWebLink, signInPage } from './lib/authMethods.ts';
+  import { deviceCode, isWebLink, signInPage } from './lib/authMethods.ts';
   import { createTerminal, drawWithWebgl } from './lib/xterm.ts';
   import type { AgentName } from '../protocol/messages.ts';
   import type { WebWorker } from './lib/worker.svelte.ts';
@@ -24,6 +24,9 @@
   let element: HTMLDivElement;
   /** The page the command asks the user to open, once it printed one. */
   let link = $state<string | null>(null);
+  /** The code to enter on that page, for a device sign-in that waits for it. */
+  let device = $state<string | null>(null);
+  let codeCopied = $state(false);
   /** The terminal is shown: before a link, or when the user asks for it. */
   let showTerminal = $state(true);
   let code = $state('');
@@ -39,6 +42,13 @@
     send(`${code.trim()}\r`);
     code = '';
     sent = true;
+  }
+
+  async function copyCode(): Promise<void> {
+    if (!device) return;
+    await navigator.clipboard.writeText(device).catch(() => undefined);
+    codeCopied = true;
+    setTimeout(() => (codeCopied = false), 1500);
   }
 
   async function copy(): Promise<void> {
@@ -92,6 +102,7 @@
               terminal.write(data);
               printed = (printed + data).slice(-65536);
               const page = signInPage(printed);
+              device = deviceCode(printed);
               if (page && page !== link) {
                 // The first link puts the terminal away; a later one (a new attempt) keeps the user's choice.
                 if (!link) showTerminal = false;
@@ -138,6 +149,18 @@
         </button>
       </span>
     </li>
+    {#if device}
+      <li class="flex flex-col gap-2">
+        <span><span class="font-semibold">2.</span> Enter this code there. The sign-in goes on by itself once you have.</span>
+        <span class="flex flex-wrap items-center gap-2">
+          <span class="font-mono text-[1.4em] font-semibold tracking-wider" aria-label="Code to enter">{device}</span>
+          <button type="button" class="chip" onclick={copyCode}>
+            <span class="codicon codicon-{codeCopied ? 'check' : 'copy'}"></span>{codeCopied ? 'Copied' : 'Copy the code'}
+          </button>
+        </span>
+        <span class="text-[0.9em] text-muted" role="status"><span class="spinner"></span> Waiting for the sign-in page…</span>
+      </li>
+    {:else}
     <li>
       <form class="flex flex-col gap-2" onsubmit={submit} autocomplete="off">
         <label for="sign-in-code"><span class="font-semibold">2.</span> If the page shows a code, paste it here.</label>
@@ -156,6 +179,7 @@
         {/if}
       </form>
     </li>
+    {/if}
   </ol>
   <button type="button" class="link self-start text-[0.85em]" aria-expanded={showTerminal} onclick={() => (showTerminal = !showTerminal)}>
     <span class="codicon codicon-chevron-{showTerminal ? 'down' : 'right'} text-[11px]!"></span>

@@ -3,16 +3,22 @@ import type { SessionConfigOption, SessionConfigSelectOption } from '@agentclien
 
 export type SelectOption = Extract<SessionConfigOption, { type: 'select' }>;
 
-/** Options may come flat or in named groups. */
+/**
+ * Options may come flat or in named groups. A value is listed once, where it
+ * first appears: Copilot sends its `auto` model twice.
+ */
 export function groups(option: SelectOption): { name: string | null; options: SessionConfigSelectOption[] }[] {
   const list = option.options;
+  const seen = new Set<string>();
+  const once = (options: SessionConfigSelectOption[]) =>
+    options.filter((choice) => !seen.has(choice.value) && Boolean(seen.add(choice.value)));
   if (list.length && 'group' in list[0]) {
     return (list as { name: string; options: SessionConfigSelectOption[] }[]).map((group) => ({
       name: group.name,
-      options: group.options
+      options: once(group.options)
     }));
   }
-  return [{ name: null, options: list as SessionConfigSelectOption[] }];
+  return [{ name: null, options: once(list as SessionConfigSelectOption[]) }];
 }
 
 export function choices(option: SelectOption): SessionConfigSelectOption[] {
