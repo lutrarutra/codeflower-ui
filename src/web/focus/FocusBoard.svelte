@@ -7,6 +7,7 @@
   import App from '../../chat/App.svelte';
   import AgentIcon from '../../chat/lib/AgentIcon.svelte';
   import ChatTitle from '../../chat/lib/ChatTitle.svelte';
+  import Markdown from '../../chat/lib/Markdown.svelte';
   import Skeleton from '../../chat/lib/Skeleton.svelte';
   import { agentOfKey } from '../../client/workerConnection.ts';
   import { agentPresentation, formFields, type FormField, type PendingPermission } from '../../protocol/messages.ts';
@@ -225,7 +226,7 @@
                   {@const question = open.question}
                   {@const field = oneClick(formFields(question.requestedSchema))}
                   <div class="flex flex-col gap-2 rounded-xl bg-yellow-soft p-2.5">
-                    <span class="text-[0.9em] leading-snug">{question.message}</span>
+                    <div class="max-h-40 overflow-y-auto text-[0.9em] leading-snug"><Markdown text={question.message} /></div>
                     {#if field?.kind === 'single'}
                       <span class="flex flex-col gap-1">
                         {#each field.choices as choice (choice.value)}

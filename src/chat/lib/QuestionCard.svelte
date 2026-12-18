@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formFields, type FormContent, type PendingQuestion, type QuestionAction } from '../../protocol/messages.ts';
   import { chatHost, type ChatHost } from './host.ts';
+  import Markdown from './Markdown.svelte';
 
   const host = chatHost();
   const send: ChatHost['send'] = (message) => host.send(message);
@@ -59,7 +60,11 @@
     <span class="eyebrow text-muted">{request.subagent ? `${request.subagent.title ?? 'A subagent'} asks` : 'The agent asks'}</span>
   </div>
   {#if request.message}
-    <p class="m-0 font-display text-[1.05rem] leading-snug font-medium">{request.message}</p>
+    <!-- Agents write markdown here too, at times a whole checkpoint with
+         headings and tables; a one-line question keeps the heading style. -->
+    <div class={request.message.trim().includes('\n') ? '' : 'font-display text-[1.05rem] leading-snug font-medium'}>
+      <Markdown text={request.message} openFile={(path) => send({ type: 'openFile', path })} />
+    </div>
   {/if}
 
   {#each fields as field (field.key)}
