@@ -5,6 +5,7 @@ import {
   ACTION_PROMPT_META,
   FROM_META,
   NOTICE_PROMPT_META,
+  STEER_NOTE_META,
   chatFrom,
   hiddenBlock,
   type ActionPromptMeta,
@@ -304,15 +305,28 @@ export function buildItems(entries: TranscriptEntry[], start = 0): ChatItem[] {
   let prompted: Extract<ChatItem, { kind: PromptKind }>[] = [];
   // Where the current turn's items start.
   let turnStart = 0;
+  // The time of the latest entry that has one: a turn with no recorded end stopped there.
+  let lastAt: number | null = null;
   const shells = new Map<string, Extract<ChatItem, { kind: 'shell' }>>();
   const subagents = new Map<string, Extract<ChatItem, { kind: 'subagent' }>>();
 
   entries.forEach((entry, index) => {
     const id = `${start + index}`;
     const last = items.at(-1);
+    const before = lastAt;
+    lastAt = time(entry.t) ?? lastAt;
     switch (entry.kind) {
       case 'prompt':
         {
+          // Only a message steered into the running turn joins it, and it carries the steer note. Any other prompt
+          // starts a turn: one still open never ended on record (its prompt failed, or the agent or worker stopped
+          // mid-turn), so it ended with its last entry rather than running on into this one.
+          if (prompted.length && !entry.prompt.some((block) => block._meta?.[STEER_NOTE_META])) {
+            for (const tool of tools.values()) tool.ended ??= before;
+            for (const prompt of prompted) prompt.ended ??= before;
+            prompted = [];
+            turnStart = items.length;
+          }
           // The agent also got what the client added, e.g. the user's earlier shell
           // commands, which the chat shows as their own cards.
           const visible = entry.prompt.filter((block) => !hiddenBlock(block));

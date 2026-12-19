@@ -322,6 +322,11 @@ const stamps = (items: ChatItem[]) =>
   items.flatMap((item) => ((item.kind === 'assistant' || item.kind === 'stop') && item.stamp ? [[describe([item])[0], item.stamp]] : []));
 const end = (seconds: number, stopReason = 'end_turn'): TranscriptEntry => ({ t: at(seconds), kind: 'turn_end', stopReason: stopReason as 'end_turn' });
 const said = (text: string, seconds: number, messageId?: string): TranscriptEntry => ({ ...chunk(text, messageId), t: at(seconds) });
+const steered = (text: string, seconds: number): TranscriptEntry => ({
+  t: at(seconds),
+  kind: 'prompt',
+  prompt: [{ type: 'text', text: STEER_NOTE, _meta: { [STEER_NOTE_META]: true } }, { type: 'text', text }]
+});
 
 test("stamps the turn's last message with when it ended and how long it ran", () => {
   const items = buildItems([
@@ -339,7 +344,7 @@ test('a message sent while the agent worked joins its turn, which both prompts e
   const items = buildItems([
     prompt('Refactor the parser', 0),
     tool('a', 'edit parser.ts'),
-    prompt('also keep the old API', 180),
+    steered('also keep the old API', 180),
     said('Done, the old API stays.', 290),
     end(300),
     prompt('Thanks', 400),
@@ -358,6 +363,27 @@ test('a message sent while the agent worked joins its turn, which both prompts e
     ['Done, the old API stays.', { at: 300_000, took: 300_000 }],
     ['You are welcome.', { at: 402_000, took: 2_000 }]
   ]);
+});
+
+test('a turn with no recorded end ends with its last entry, not with the next turn', () => {
+  // Yesterday's prompt failed, or the worker stopped mid-turn: no turn_end.
+  const items = buildItems([
+    prompt('Train the model', 0),
+    { ...update({ sessionUpdate: 'tool_call', toolCallId: 'a', title: 'python train.py', kind: 'execute', status: 'in_progress' }), t: at(60) },
+    said('Training…', 90),
+    prompt('Go through the conjectures', 95_000),
+    said('Six subagents are on it.', 95_180),
+    end(95_200)
+  ]);
+  assert.deepEqual(
+    items.flatMap((item) => (item.kind === 'user' ? [[item.text, item.started, item.ended]] : [])),
+    [
+      ['Train the model', 0, 90_000],
+      ['Go through the conjectures', 95_000_000, 95_200_000]
+    ]
+  );
+  assert.equal(items.find((item) => item.kind === 'tool')?.ended, 90_000);
+  assert.deepEqual(stamps(items), [['Six subagents are on it.', { at: 95_200_000, took: 200_000 }]]);
 });
 
 test('a stopped turn stamps its stop, and a turn with no message stamps nothing', () => {
