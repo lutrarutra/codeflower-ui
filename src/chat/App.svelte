@@ -28,7 +28,8 @@
   import { provideSandboxFiles, SandboxFiles } from './lib/sandboxFiles.svelte.ts';
   import PermissionPrompt from './lib/PermissionPrompt.svelte';
   import UploadRequest from './lib/UploadRequest.svelte';
-  import { ChatUploads, pastedName, pendingOf, uploadAttachments, type PendingAttachment } from './lib/attachments.ts';
+  import { tick } from 'svelte';
+  import { ChatUploads, isLargePaste, lineCount, pastedName, pastedTextFile, pendingOf, uploadAttachments, type PendingAttachment } from './lib/attachments.ts';
   import { droppedFiles, filesOfInput, type PickedFile } from '../client/uploads.ts';
   import { formatSize } from './lib/files.ts';
   import { shownFiles, withKnownToolCall } from './lib/transcript.ts';
@@ -276,10 +277,40 @@
 
   function pasted(event: ClipboardEvent): void {
     const files = [...(event.clipboardData?.files ?? [])];
-    if (!files.length || !chat.attach || shellMode) return;
+    if (!chat.attach || shellMode) return;
+    if (!files.length) {
+      // A long text (a log, say) goes as a file, as a pasted screenshot does: the agent gets its path.
+      const text = event.clipboardData?.getData('text/plain') ?? '';
+      if (!isLargePaste(text)) return;
+      event.preventDefault();
+      void attachPaste(text);
+      return;
+    }
     // Text copied with a picture of it (e.g. from an office app) pastes as text, the files besides.
     if (!event.clipboardData?.types.includes('text/plain')) event.preventDefault();
     void attach(files.map((file) => ({ file: new File([file], pastedName(file), { type: file.type }), relativePath: pastedName(file) })));
+  }
+
+  async function attachPaste(text: string): Promise<void> {
+    attachError = '';
+    const file = pastedTextFile(text);
+    const [item] = await pendingOf([{ file, relativePath: file.name }]);
+    attaching = [...attaching, { ...item!, pasted: { text, lines: lineCount(text) } }];
+    input?.focus();
+  }
+
+  /** A large paste back in the message as text, where the cursor is. */
+  async function unpaste(item: PendingAttachment): Promise<void> {
+    if (!item.pasted) return;
+    attaching = attaching.filter((other) => other !== item);
+    const at = Math.min(input?.selectionStart ?? draft.length, draft.length);
+    // On a line of its own, not glued to the word before it.
+    const text = (at && !/\s$/.test(draft.slice(0, at)) ? '\n' : '') + item.pasted.text;
+    draft = draft.slice(0, at) + text + draft.slice(at);
+    await tick();
+    fitInput();
+    input?.focus();
+    input?.setSelectionRange(at + text.length, at + text.length);
   }
 
   const carriesFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files');
@@ -350,7 +381,20 @@
     if (input) input.style.height = '';
   }
 
-  const attachLabel = (item: PendingAttachment) => (item.folder ? `${item.files.length} files · ${formatSize(item.size)}` : formatSize(item.size));
+  const attachLabel = (item: PendingAttachment) =>
+    item.pasted
+      ? `${item.pasted.lines} ${item.pasted.lines === 1 ? 'line' : 'lines'}`
+      : item.folder
+        ? `${item.files.length} files · ${formatSize(item.size)}`
+        : formatSize(item.size);
+  // A pasted text's chip shows its first lines on hover.
+  const pastedPeek = (text: string) =>
+    text
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .slice(0, 12)
+      .map((line) => (line.length > 120 ? `${line.slice(0, 120)}…` : line))
+      .join('\n');
 
   let input: HTMLTextAreaElement | undefined = $state();
   // A kept draft opens at its full height, also in a tab shown later; its lines wrap anew as the width changes.
@@ -837,14 +881,25 @@
           </span>
         {/each}
         {#each attaching as item (item.id)}
-          <span class="chip max-w-64 min-w-0 gap-1.5! py-0.5!" title="{item.name} · {attachLabel(item)}">
+          <span class="chip max-w-64 min-w-0 gap-1.5! py-0.5!" title={item.pasted ? `Pasted text, sent as ${item.name}:\n${pastedPeek(item.pasted.text)}` : `${item.name} · ${attachLabel(item)}`}>
             {#if item.preview}
               <img src={item.preview} alt="" class="size-7 shrink-0 rounded object-cover" />
+            {:else if item.pasted}
+              <span class="codicon codicon-note shrink-0"></span>
             {:else}
               <span class="codicon codicon-{item.folder ? 'folder' : 'file'} shrink-0"></span>
             {/if}
-            <span class="min-w-0 truncate font-mono">{item.name}</span>
+            {#if item.pasted}
+              <span class="min-w-0 truncate">Pasted text</span>
+            {:else}
+              <span class="min-w-0 truncate font-mono">{item.name}</span>
+            {/if}
             <span class="shrink-0 text-[0.85em] text-muted">{attachLabel(item)}</span>
+            {#if item.pasted}
+              <button type="button" class="grid shrink-0 place-items-center text-muted hover:text-ink" title="Put it in the message as text" aria-label="Paste {item.name} as text" disabled={!!uploading} onclick={() => unpaste(item)}>
+                <span class="codicon codicon-discard text-[12px]!"></span>
+              </button>
+            {/if}
             <button type="button" class="grid shrink-0 place-items-center text-muted hover:text-ink" aria-label="Remove {item.name}" disabled={!!uploading} onclick={() => (attaching = attaching.filter((other) => other !== item))}>
               <span class="codicon codicon-close text-[12px]!"></span>
             </button>

@@ -25,6 +25,8 @@ export interface PendingAttachment {
   size: number;
   /** An image's `data:` URL for the chip (the views' policies allow no `blob:` images). */
   preview?: string;
+  /** Text pasted as this file (isLargePaste), which the user may put back in the message as text. */
+  pasted?: { text: string; lines: number };
 }
 
 /** The sandbox's connection as a chat reaches it: each call goes to its host and comes back as `uploadResult`. */
@@ -78,13 +80,30 @@ export class ChatUploads implements UploadConnection {
   }
 }
 
+const pastedStamp = (now: Date) => {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+};
+
 /** A pasted file's name: screenshots come as `image.png`, so they get the time instead. */
 export function pastedName(file: File, now = new Date()): string {
   if (file.name && file.name !== 'image.png' && file.name !== 'image') return file.name;
-  const pad = (value: number) => String(value).padStart(2, '0');
-  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
   const extension = file.type.startsWith('image/') ? `.${file.type.slice(6).replace('jpeg', 'jpg').replace(/\+.*/, '')}` : '';
-  return `pasted-${stamp}${extension}`;
+  return `pasted-${pastedStamp(now)}${extension}`;
+}
+
+/** Text pasted in the message box from this long on goes as a file (a log, say): the agent gets its path and reads or greps what it needs. */
+export const LARGE_PASTE_LINES = 40;
+export const LARGE_PASTE_CHARS = 4000;
+
+/** The lines of a text, a last newline ending the last line rather than starting another. */
+export const lineCount = (text: string) => (text ? text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').length : 0);
+
+export const isLargePaste = (text: string) => text.length >= LARGE_PASTE_CHARS || lineCount(text) >= LARGE_PASTE_LINES;
+
+/** A large paste as the file it is sent as. */
+export function pastedTextFile(text: string, now = new Date()): File {
+  return new File([text], `pasted-${pastedStamp(now)}.txt`, { type: 'text/plain' });
 }
 
 let nextPending = 1;

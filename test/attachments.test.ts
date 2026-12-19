@@ -4,7 +4,7 @@ import { ATTACHMENT_META, type TranscriptEntry } from '../src/protocol/messages.
 import { PromptQueue } from '../src/client/promptQueue.ts';
 import { attachedText, attachmentBlocks, attachmentOf, attachmentsTitle } from '../src/client/uploads.ts';
 import { buildItems } from '../src/chat/lib/transcript.ts';
-import { pastedName, snippetOf } from '../src/chat/lib/attachments.ts';
+import { isLargePaste, lineCount, pastedName, pastedTextFile, snippetOf } from '../src/chat/lib/attachments.ts';
 
 const figure = { path: '/codeflower-state/workspace/attachments/umap.png', name: 'umap.png', size: 1200, mimeType: 'image/png' };
 const table = { path: '/codeflower-state/workspace/attachments/meta.csv', name: 'meta.csv', size: 20, mimeType: 'text/csv', snippet: 'id,group\n1,a' };
@@ -73,4 +73,18 @@ test('names pasted screenshots by time, and reads text files first lines only', 
   assert.equal(await snippetOf(new Blob(['x'], { type: 'image/png' })), undefined);
   // A character cut at 2 KB is dropped, not taken for binary.
   assert.equal(await snippetOf(new Blob(['é'.repeat(1500)])), `${'é'.repeat(200)}…`);
+});
+
+test('a long paste goes as a text file, a short one stays text', async () => {
+  assert.equal(lineCount(''), 0);
+  assert.equal(lineCount('one'), 1);
+  assert.equal(lineCount('one\ntwo\n'), 2);
+  assert.equal(lineCount('one\r\ntwo'), 2);
+  assert.equal(isLargePaste('a short question\nwith two lines'), false);
+  assert.equal(isLargePaste(Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n')), true);
+  assert.equal(isLargePaste('x'.repeat(4000)), true);
+  const file = pastedTextFile('ERROR one\nERROR two\n', new Date(2026, 11, 19, 12, 41, 3));
+  assert.equal(file.name, 'pasted-20261219-124103.txt');
+  assert.equal(file.type, 'text/plain');
+  assert.equal(await file.text(), 'ERROR one\nERROR two\n');
 });
