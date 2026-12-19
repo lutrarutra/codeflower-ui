@@ -505,6 +505,57 @@ textarea:focus-visible {
   margin: 1em 0;
 }
 
+/* The user's messages are markdown too, on the accent: text in its color, code blocks on a card of their own. */
+.bubble-user .prose a,
+.bubble-user .prose li::marker,
+.bubble-user .prose [data-file]:hover,
+.bubble-user .prose code[data-copy]:hover {
+  color: inherit;
+}
+
+.bubble-user .prose a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.bubble-user .prose :not(pre) > code {
+  color: inherit;
+  background: rgb(255 255 255 / 0.18);
+}
+
+.bubble-user .prose pre {
+  color: var(--cf-ink);
+  border-color: transparent;
+}
+
+.bubble-user .prose blockquote {
+  border-left-color: rgb(255 255 255 / 0.55);
+  color: inherit;
+  opacity: 0.85;
+}
+
+.bubble-user .prose th,
+.bubble-user .prose td {
+  border-color: rgb(255 255 255 / 0.3);
+}
+
+.bubble-user .prose th {
+  background: rgb(255 255 255 / 0.12);
+}
+
+.bubble-user .prose hr {
+  border-top-color: rgb(255 255 255 / 0.4);
+}
+
+/* A long message cut to its first lines fades out at the cut. */
+.user-text {
+  overflow: hidden;
+}
+
+.user-text-cut {
+  mask-image: linear-gradient(to bottom, black calc(100% - 4em), transparent);
+}
+
 @keyframes cf-bounce {
   0%,
   80%,

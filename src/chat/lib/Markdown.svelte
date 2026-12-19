@@ -1,3 +1,13 @@
+<script lang="ts" module>
+  import { Marked as MarkedParser } from 'marked';
+
+  const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  /** Markdown with its HTML shown as text. */
+  const literal = new MarkedParser({
+    renderer: { html: ({ text, block }) => (block ? `<p>${escapeHtml(text)}</p>` : escapeHtml(text)) }
+  });
+</script>
+
 <script lang="ts">
   import DOMPurify from 'dompurify';
   import { marked } from 'marked';
@@ -8,13 +18,22 @@
   // Agent output is untrusted: render markdown, then sanitize the HTML.
   // With `openFile`, file paths and local links open in a preview; with
   // `asset`, local images (e.g. a report's figures) load through the host.
+  // `literalHtml` shows HTML in the text as typed (the user's messages:
+  // `Vec<String>` or a pasted tag), where sanitizing would drop it.
   let {
     text,
     openFile,
-    asset
-  }: { text: string; openFile?: (path: string) => void; asset?: (path: string) => string | null | undefined } =
-    $props();
-  const html = $derived(DOMPurify.sanitize(marked.parse(text, { gfm: true, breaks: true, async: false })));
+    asset,
+    literalHtml = false
+  }: {
+    text: string;
+    openFile?: (path: string) => void;
+    asset?: (path: string) => string | null | undefined;
+    literalHtml?: boolean;
+  } = $props();
+  const html = $derived(
+    DOMPurify.sanitize((literalHtml ? literal : marked).parse(text, { gfm: true, breaks: true, async: false }))
+  );
   let root: HTMLElement | undefined = $state();
   let frame: HTMLElement | undefined = $state();
   // The code block under the pointer, with its copy button over its top

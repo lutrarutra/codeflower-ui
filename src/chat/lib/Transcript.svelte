@@ -13,6 +13,7 @@
   import Skeleton from './Skeleton.svelte';
   import Thumbnail from './Thumbnail.svelte';
   import AttachedFiles from './AttachedFiles.svelte';
+  import UserText from './UserText.svelte';
   import { isImage } from './files.ts';
   import OfflineState from './OfflineState.svelte';
   import Tulip from './Tulip.svelte';
@@ -261,9 +262,9 @@
       {#if item.kind === 'user'}
         {#if item.text || !item.files?.length}
           <div
-            class="bubble-user wrap-anywhere max-w-full rounded-[18px] rounded-br-md bg-indigo px-3.5 py-2 whitespace-pre-wrap text-on-accent shadow-(--cf-elevation)"
+            class="bubble-user wrap-anywhere max-w-full min-w-0 rounded-[18px] rounded-br-md bg-indigo px-3.5 py-2 text-on-accent shadow-(--cf-elevation)"
           >
-            {item.text}
+            <UserText text={item.text} openFile={(path) => send({ type: 'openFile', path })} />
           </div>
         {/if}
         {#if item.files?.length}
