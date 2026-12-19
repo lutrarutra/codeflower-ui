@@ -3,6 +3,7 @@
   import type { PendingPermission } from '../../protocol/messages.ts';
   import { chatHost, type ChatHost } from './host.ts';
   import Markdown from './Markdown.svelte';
+  import { splitDetails } from './permission.ts';
 
   const host = chatHost();
   const send: ChatHost['send'] = (message) => host.send(message);
@@ -46,6 +47,7 @@
       : undefined;
   });
   const openFile = (path: string) => send({ type: 'openFile', path });
+  const parts = $derived(request.details ? splitDetails(request.details, request.toolCall?.rawInput) : undefined);
 </script>
 
 <div class="card mx-4 mb-3 flex flex-col gap-2.5 bg-yellow-soft! px-4 py-3">
@@ -81,7 +83,14 @@
     <pre class="m-0 overflow-x-auto rounded-xl border-[1.5px] border-soft-line bg-card px-3 py-2 font-mono text-[0.88em] whitespace-pre-wrap">{command ??
         request.toolCall?.title ??
         'a tool'}</pre>
-    {#if request.details}
+    {#if parts}
+      <!-- A request with an agent's message (a new chat, a message to a chat): the message is markdown. -->
+      {#if parts.before}<p class="m-0 text-[0.92em] whitespace-pre-wrap">{parts.before}</p>{/if}
+      <div class="max-h-[40vh] overflow-y-auto rounded-xl border-[1.5px] border-soft-line bg-card px-3 py-2 text-[0.92em]">
+        <Markdown text={parts.message} {openFile} />
+      </div>
+      {#if parts.after}<p class="m-0 text-[0.92em] whitespace-pre-wrap">{parts.after}</p>{/if}
+    {:else if request.details}
       <!-- The worker's own request (a batch job) says what it asks for: its resources. -->
       <p class="m-0 text-[0.92em] whitespace-pre-wrap">{request.details}</p>
     {/if}
